@@ -11,8 +11,7 @@
 <p align="center">
   <code>Toyota North America</code> &bull;
   <code>17CY to 24MM vehicles</code> &bull;
-  <code>Homebridge 1.8 and 2.x</code> &bull;
-  <code>132 tests</code>
+  <code>Homebridge 1.8 and 2.x</code>
 </p>
 
 <p align="center">
@@ -44,7 +43,7 @@ This plugin takes the opposite approach. Every accessory maps to a native HomeKi
 
 - **Unknown stays unknown.** If Toyota hasn't reported a lock state, HomeKit says so instead of guessing.
 - **Commands are confirmed, not assumed.** After a lock or start, the plugin waits for the vehicle's next report before HomeKit changes state.
-- **The car is never woken up.** It reads Toyota's cached report, which protects the 12 V battery and Toyota's rate limits.
+- **The car is rarely woken up.** It reads Toyota's cached report and asks the car for a fresh one only when that report is stale, which protects the 12 V battery and Toyota's rate limits.
 - **Remote Start is the one exception.** HomeKit has no remote-start service, so it's an opt-in switch, off by default.
 
 The client logic is a TypeScript port of the Toyota module in RedLink, my iOS Toyota app, so the endpoints, headers and parsing rules come from code that already runs against Toyota's API every day.
@@ -56,7 +55,7 @@ Requires Homebridge `^1.8.0 || ^2.0.0`, Node `^22 || ^24`, and a Toyota North Am
 Install the latest release where Homebridge runs:
 
 ```sh
-npm install -g https://github.com/oliverames/homebridge-toyota/releases/download/v0.3.4/homebridge-toyota-0.3.4.tgz
+npm install -g https://github.com/oliverames/homebridge-toyota/releases/download/v0.5.0/homebridge-toyota-0.5.0.tgz
 ```
 
 Then add the platform in the Homebridge UI, or in `config.json`:
@@ -136,9 +135,9 @@ Toyota may email a one-time code the first time you sign in. The settings page h
 - **Data is Toyota's cached report.** Between the car's own uploads, lock state can be hours old on a parked car. The plugin asks the car for a fresh report once the last one is 3 hours old (`staleReportHours`), and logs each lock change with the time the car sent it.
 - **Failures back off.** Polling backs off up to an hour, and an HTTP 429 waits at least 15 minutes. Wrong credentials or a pending code pause polling until you sign in again.
 - **Refusals are explained.** When Toyota rejects a command, the log shows Toyota's own reason with tokens and VINs removed.
-- **Not supported:** location, fuel level, tire pressure, trips, climate settings, hazards, horn and charging control. [docs/design.md](docs/design.md) explains each decision.
+- **Not supported:** fuel level, tire pressure, trips, climate settings, hazards, horn and charging control. [docs/design.md](docs/design.md) explains each decision.
 
-**Verified live** (November 2026, 21MM bZ): sign-in with an emailed code, status polling, door lock, engine start and engine stop. The window, moonroof and hatch preparation commands and 24MM vehicles are implemented from Toyota's API but not yet confirmed on a real car. Reports from other models are welcome in [Issues](https://github.com/oliverames/homebridge-toyota/issues).
+**Verified live** on a 21MM bZ: sign-in with an emailed code, status polling, door lock, engine start and engine stop. The window, moonroof and hatch preparation commands and 24MM vehicles are implemented from Toyota's API but not confirmed on a real car. Reports from other models are welcome in [Issues](https://github.com/oliverames/homebridge-toyota/issues).
 
 ## Architecture
 
