@@ -1,7 +1,3 @@
-/**
- * Scrubs anything token-like from text that came from Toyota (or from the
- * request we sent) before it reaches a log line or an error message.
- */
 export function redact(text: string): string {
   return text
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]')

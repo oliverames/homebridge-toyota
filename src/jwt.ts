@@ -24,11 +24,7 @@ function decodePart(part: string | undefined): Record<string, unknown> {
   }
 }
 
-/**
- * Reads the id_token returned straight from Toyota's token endpoint over TLS.
- * Validates alg (rejects "none"), aud and exp. The signature is intentionally
- * not verified (same trade-off as RedLink: no usable JWKS, only `sub` is used).
- */
+// The signature is intentionally not verified: the token comes straight from Toyota's token endpoint over TLS and there is no usable JWKS.
 export function validatedPayload(token: string, expectedAudience: string, nowMs = Date.now()): JwtPayload {
   const parts = token.split('.');
   if (parts.length < 2) {
@@ -58,10 +54,6 @@ export function validatedPayload(token: string, expectedAudience: string, nowMs 
   return { sub, aud, exp };
 }
 
-/**
- * The `exp` of a token, in epoch ms, without validating anything. Used only to
- * show how long a sign-in lasts; never to trust a token.
- */
 export function expiryMs(token: string): number | undefined {
   try {
     const exp = decodePart(token.split('.')[1])['exp'];

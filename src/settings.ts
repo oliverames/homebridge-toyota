@@ -16,11 +16,8 @@ export const API_GATEWAY = 'https://onecdn.telematicsct.com/oneapi/';
 export const SERVICES_GATEWAY = 'https://onecdn.telematicsct.com/';
 export const GRAPHQL_ENDPOINT = 'https://oa-api.telematicsct.com/graphql';
 
-// Header values that describe the OneApp client being emulated. These are not
-// secrets. The X-API-KEY client key is deliberately NOT here: it is user config.
 export const DEFAULT_APP_VERSION = '3.5.0';
 
-/** This plugin's version, shown as the accessory's firmware revision in the Home app. */
 export const PLUGIN_VERSION: string = (() => {
   try {
     const parsed: unknown = JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8'));

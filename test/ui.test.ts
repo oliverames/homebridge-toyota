@@ -36,7 +36,6 @@ function workspace(platform: Record<string, unknown> | null = { platform: 'Toyot
   return { storagePath, configPath, sessionPath };
 }
 
-/** Scripted ForgeRock login that asks for a code, then (after the code) succeeds. */
 function toyota(options: { otp?: boolean; rejectCode?: boolean; reprompt?: boolean } = {}) {
   const { otp = true, rejectCode = false, reprompt = false } = options;
   let answered = false;
@@ -45,7 +44,6 @@ function toyota(options: { otp?: boolean; rejectCode?: boolean; reprompt?: boole
       const body = JSON.parse(String(init?.body)) as { authId?: string; callbacks?: { input: { value: string }[] }[] };
       if (!body.authId) return jsonResponse({ authId: 'a1', callbacks: [nameCb, passCb] });
       if (body.authId === 'a1') return jsonResponse(otp ? { authId: 'a2', callbacks: [otpCb] } : { tokenId: 'TOKEN' });
-      // authId a2: the code answer
       answered = true;
       if (reprompt) return jsonResponse({ authId: 'a3', callbacks: [otpCb] });
       return rejectCode ? new Response('{}', { status: 401 }) : jsonResponse({ tokenId: 'TOKEN' });
@@ -162,7 +160,6 @@ describe('SignInService', () => {
     await svc.start();
     now += START_COOLDOWN_MS;
     await svc.start();
-    // two full logins began from scratch: two requests without an authId
     const fresh = net.calls.filter((c) => c.url === AUTHENTICATE_URL && !(JSON.parse(String(c.init?.body)) as { authId?: string }).authId);
     expect(fresh).toHaveLength(2);
   });
@@ -242,13 +239,12 @@ describe('platform pickup of a session written by the settings page', () => {
     const net = mockFetch(() => jsonResponse({}));
     const client = new ToyotaClient(config, new ToyotaAuth(net.fn, undefined, () => NOW), store, net.fn, quiet, () => NOW);
 
-    expect(client.sessionFileChanged()).toBe(false); // no file yet
+    expect(client.sessionFileChanged()).toBe(false);
     store.save(base);
     expect(client.sessionFileChanged()).toBe(true);
     expect((await client.ensureSession()).accessToken).toBe('tok-1');
     expect(client.sessionFileChanged()).toBe(false);
 
-    // Another process (the UI server) writes a new session later.
     store.save({ ...base, accessToken: 'tok-2', refreshToken: 'rt-2' });
     const t = new Date(Date.now() + 5000);
     (await import('node:fs')).utimesSync(join(dir, 'session.json'), t, t);

@@ -59,7 +59,6 @@ describe('VehicleAccessory with real HAP services', () => {
     expect(lock.getCharacteristic(C.LockCurrentState).value).toBe(C.LockCurrentState.SECURED);
     const door = accessory.getServiceById(S.ContactSensor, 'door:driver-side-door')!;
     expect(door.getCharacteristic(C.ContactSensorState).value).toBe(C.ContactSensorState.CONTACT_NOT_DETECTED);
-    // The hatch reported no position, so no sensor is invented for it.
     expect(accessory.getServiceById(S.ContactSensor, 'trunk:rear-hatch')).toBeUndefined();
     const battery = accessory.getService(S.Battery)!;
     expect(battery.getCharacteristic(C.BatteryLevel).value).toBe(18);
@@ -103,7 +102,6 @@ describe('VehicleAccessory with real HAP services', () => {
     const lock = accessory.getService(S.LockMechanism)!;
     setReads([status(false), status(false)]);
     const target = lock.getCharacteristic(C.LockTargetState);
-    // Drive the handler the way HAP does.
     target.handleSetRequest(C.LockTargetState.UNSECURED);
     await vi.waitFor(() => expect(sent).toEqual(['unlock']));
     await vi.waitFor(() => expect(lock.getCharacteristic(C.LockCurrentState).value).toBe(C.LockCurrentState.UNSECURED));
@@ -133,7 +131,6 @@ describe('VehicleAccessory with real HAP services', () => {
     const power = accessory.getServiceById(S.Switch, 'remote-start')!.getCharacteristic(C.On);
     setReads([status(true, true)]);
     power.handleSetRequest(true);
-    // Let the background command run its status read and abort.
     await new Promise((resolve) => setTimeout(resolve, 25));
     expect(power.value).toBe(false);
     expect(sent).toEqual([]);

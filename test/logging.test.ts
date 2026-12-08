@@ -34,7 +34,6 @@ describe('logging never leaks secrets', () => {
     const dir = mkdtempSync(join(tmpdir(), 'toyota-log-'));
     dirs.push(dir);
     const store = new FileStore(join(dir, 'session.json'), isSession);
-    // Expired access token, so the first request refreshes.
     store.save({ accessToken: OLD_ACCESS, refreshToken: OLD_REFRESH, idToken: 'id', expiresAt: NOW - 1, guid: GUID, deviceId: DEVICE, username: 'driver@example.com' });
     const refreshJwt = makeJwt({ exp: Math.floor(NOW / 1000) + 90 * 86400 });
     let reads = 0;
@@ -51,7 +50,6 @@ describe('logging never leaks secrets', () => {
     await api.readStatus(VIN, '21MM');
     await api.sendCommand('lock', VIN, '21MM', false);
     const refused = await api.readStatus(VIN, '21MM').catch((e: unknown) => e);
-    // The error message reaches the warning log through the platform, so it must be clean too.
     lines.push(String(refused instanceof Error ? refused.message : refused));
     expect(lines.at(-1)).toContain('…0213');
 

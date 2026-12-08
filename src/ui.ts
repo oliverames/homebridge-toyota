@@ -19,7 +19,6 @@ import { parseConfig, type ToyotaConfig } from './config';
 import { FileStore, isSession, type Session } from './session';
 import { PLATFORM_NAME } from './settings';
 
-/** What the platform learned on its last discovery. Contains no secrets. */
 export interface VehicleStatus {
   vehicleCount: number;
   checkedAt: number;
@@ -30,22 +29,14 @@ export function isVehicleStatus(value: unknown): value is VehicleStatus {
   return typeof v === 'object' && v !== null && typeof v['vehicleCount'] === 'number' && typeof v['checkedAt'] === 'number';
 }
 
-/** Everything the settings page may see. Never tokens, passwords, keys or codes. */
 export interface UiStatus {
-  /** The saved config has an email, password and client key. */
   configured: boolean;
   signedIn: boolean;
   account?: string;
   vehicleCount?: number;
-  /** When the session file was last written (sign-in or token refresh), epoch ms. */
   sessionUpdatedAt?: number;
-  /**
-   * When the saved sign-in stops working if it is never refreshed, epoch ms
-   * (the refresh token's own expiry; Toyota's run 90 days and renew on every refresh).
-   */
   signInValidUntil?: number;
   codePending: boolean;
-  /** Assumed expiry of the pending code, epoch ms. */
   codeExpiresAt?: number;
   message?: string;
 }
@@ -77,7 +68,6 @@ class MemoryChallenges implements ChallengeStore {
 
 const SILENT = { debug() {}, info() {}, warn() {} };
 
-/** Short, secret-free text for an error. Unknown errors are not echoed. */
 function safeMessage(error: unknown): string {
   if (
     error instanceof ApiHttpError ||
@@ -90,12 +80,6 @@ function safeMessage(error: unknown): string {
   return 'Toyota could not be reached.';
 }
 
-/**
- * Sign-in for the Homebridge settings page. Runs in the UI server process, so
- * the pending Toyota challenge lives in memory and the session file is the only
- * thing handed to the platform.
- */
-/** Each Send code makes Toyota email a new code, so clicks closer than this are refused. */
 export const START_COOLDOWN_MS = 60_000;
 
 export class SignInService {
@@ -166,7 +150,6 @@ export class SignInService {
     return { ...this.status(), outcome, message };
   }
 
-  /** Starts a fresh login with the saved credentials. Toyota emails a code when it wants one. */
   async start(): Promise<UiResult> {
     const now = this.now();
     if (this.lastStart !== undefined && now - this.lastStart < START_COOLDOWN_MS) {
@@ -179,13 +162,11 @@ export class SignInService {
       if (!config) {
         return this.result('error', problem ?? 'The Toyota settings are incomplete.');
       }
-      // A fresh login makes Toyota send a new code, so drop any older challenge first.
       this.challenges.clear();
       return this.signIn(config, undefined);
     });
   }
 
-  /** Answers the pending challenge with the emailed code. */
   async verify(code: unknown): Promise<UiResult> {
     return this.guarded(async () => {
       const { config, problem } = this.readConfig();
@@ -224,7 +205,6 @@ export class SignInService {
       session = await auth.signIn({ username: config.username, password: config.password, otp });
     } catch (error) {
       if (error instanceof OtpRejectedError) {
-        // Toyota either ends the login (the challenge is gone) or shows the prompt again with a new code.
         return this.pendingChallenge()
           ? this.result('codeSent', 'Toyota did not accept that code. A new code was sent; enter the newest one.')
           : this.result('error', 'Toyota did not accept that code. Use Sign in / Send code to get a new one.');

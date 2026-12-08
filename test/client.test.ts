@@ -114,7 +114,6 @@ describe('ToyotaClient token handling', () => {
       return { client: new ToyotaClient(config, auth, store, net.fn, quiet, () => clock.now), net, clock };
     }
 
-    // 2026-11-16/17: Toyota answered this way during gateway trouble, and the same key worked ten minutes later.
     it('a single one is an HTTP error, not a rotated client key', async () => {
       const { client } = clocked();
       const error = await client.send(() => routes.vehicles(), 'V', '21MM').catch((e: unknown) => e);
@@ -143,7 +142,6 @@ describe('ToyotaClient token handling', () => {
       expect(net.calls.filter((c) => c.url === ACCESS_TOKEN_URL)).toHaveLength(2);
     });
 
-    // 2026-11-25: Toyota answered "403: jwt expired" and the poll failed instead of refreshing.
     it('an explicit "jwt expired" refreshes even inside the cooldown, and the retry succeeds', async () => {
       const store = makeStore();
       store.save(fresh);

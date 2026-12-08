@@ -75,7 +75,6 @@ describe('Poller fast follow-up', () => {
       expect(runs).toBe(2);
       await vi.advanceTimersByTimeAsync(2 * 60_000);
       expect(runs).toBe(4);
-      // The window is over: back to the 5 minute interval.
       await vi.advanceTimersByTimeAsync(60_000);
       expect(runs).toBe(4);
       await vi.advanceTimersByTimeAsync(4 * 60_000);

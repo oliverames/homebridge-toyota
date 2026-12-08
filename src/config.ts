@@ -5,7 +5,7 @@ import { DEFAULT_AUTO_LOCK_MINUTES } from './autolock';
 export const MIN_POLL_MINUTES = 5;
 export const DEFAULT_POLL_MINUTES = 5;
 export const MAX_POLL_MINUTES = 24 * 60;
-/** RedLink's stale-report interval; also the shortest allowed, to protect the 12 V battery. */
+// The shortest allowed, to protect the 12 V battery.
 export const DEFAULT_STALE_REPORT_HOURS = 3;
 export const MIN_STALE_REPORT_HOURS = 3;
 export const MAX_STALE_REPORT_HOURS = 48;

@@ -24,7 +24,6 @@ const SESSION_WATCH_MS = 30_000;
 
 const mask = (vin: string): string => `…${vin.slice(-4)}`;
 
-/** RedLink's app-open rule: no wake within 15 minutes of a wake or of the car's own report. */
 const INTEREST_WAKE_MS = 15 * 60 * 1000;
 
 export class ToyotaPlatform implements DynamicPlatformPlugin {
@@ -68,11 +67,7 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
     this.refuseUntilReady(accessory);
   }
 
-  /**
-   * A cached accessory has no handlers until Toyota answers the first vehicle
-   * list. Until then a lock or switch write would be accepted and dropped, so
-   * answer No Response instead. VehicleAccessory replaces these handlers.
-   */
+  // A cached accessory has no handlers until the first vehicle list, so writes answer No Response instead of being dropped.
   private refuseUntilReady(accessory: PlatformAccessory): void {
     const { Characteristic: C, HapStatusError, HAPStatus } = this.api.hap;
     const refuse = (): never => {
@@ -114,7 +109,6 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
     }
   }
 
-  /** One scheduled cycle. Must never throw. */
   private async tick(): Promise<PollOutcome> {
     let outcome: PollOutcome = 'ok';
     let message: string | undefined;
@@ -140,10 +134,6 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
     return outcome;
   }
 
-  /**
-   * After a sign-in problem the poller stops. The settings page can fix it by
-   * writing a new session file, so check for that cheaply and resume polling.
-   */
   private watchForNewSession(): void {
     if (this.sessionWatch || !this.client) {
       return;
@@ -159,7 +149,6 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
     this.sessionWatch.unref();
   }
 
-  /** Last wake time per vehicle, kept beside the session so a restart does not wake the car again. */
   private wakeStore(vin: string, name = 'wake'): WakeStore {
     const file = new FileStore<{ wokeAt: number }>(
       join(this.api.user.storagePath(), 'homebridge-toyota', `${name}-${vin}.json`),
@@ -181,7 +170,6 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
   }
 
   private report(outcome: PollOutcome, message: string | undefined): void {
-    // Signed out: HomeKit shows No Response rather than stale state. Any other outcome keeps the last values.
     for (const view of this.views) {
       view.setUnavailable(outcome === 'fatal');
     }
@@ -288,7 +276,6 @@ function looksElectric(vehicle: VehicleSummary): boolean {
   return record?.['evVehicle'] === true;
 }
 
-/** Debug lines go out at info level, marked, so they show without Homebridge's -D flag. */
 export function verboseLogger(log: Logging): Logging {
   return new Proxy(log, {
     get(target, property, receiver) {
@@ -301,7 +288,6 @@ export function verboseLogger(log: Logging): Logging {
   });
 }
 
-/** One startup line with the settings in effect. No email, password, keys or VIN. */
 export function describeSettings(config: ToyotaConfig): string {
   const parts = [
     `polling every ${config.pollIntervalMinutes} min`,

@@ -67,7 +67,6 @@ describe('startClimate request (issue #3: pinned against RedLink ToyotaRequestFa
       'x-locale': 'en-US',
       'x-osname': 'iOS',
     });
-    // RedLink sends UUID().uuidString, which is uppercase.
     expect(headers['x-correlationid']).toMatch(/^[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}$/);
   });
 

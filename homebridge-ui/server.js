@@ -1,7 +1,5 @@
 'use strict';
 
-// Homebridge custom settings UI server. All Toyota logic lives in dist/ui.js
-// (built from src/ui.ts) so it can be unit tested; this file only wires it up.
 const { HomebridgePluginUiServer } = require('@homebridge/plugin-ui-utils');
 const { SignInService } = require('../dist/ui');
 

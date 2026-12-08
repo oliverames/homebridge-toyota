@@ -32,7 +32,6 @@ function memoryChallenges(): ChallengeStore & { value?: PendingChallenge } {
   return store;
 }
 
-/** Scripted ForgeRock journey: authenticate steps, then authorize redirect, then tokens. */
 function journey(steps: unknown[]) {
   let step = 0;
   return mockFetch((url, init) => {
@@ -86,7 +85,6 @@ describe('one-time passcode', () => {
     expect(saved).not.toContain(creds.password);
     expect(challenges.value?.payload['authId']).toBe('a2');
 
-    // Restart: the same challenge is answered, no fresh login is started.
     const second = journey([{ tokenId: 'TOKEN' }]);
     const session = await new ToyotaAuth(second.fn, challenges, () => NOW + 60_000).signIn({ ...creds, otp: '123456' });
     expect(session.guid).toBe('guid-1234');

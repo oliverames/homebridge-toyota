@@ -1,9 +1,5 @@
 import { at, bool, isObject, num, str } from './json';
 
-/* -------------------------------------------------------------------------- */
-/* Vehicle list                                                               */
-/* -------------------------------------------------------------------------- */
-
 export type Generation = '17CY' | '17CYPLUS' | '21MM' | '24MM';
 export const GENERATIONS: readonly Generation[] = ['17CY', '17CYPLUS', '21MM', '24MM'];
 
@@ -14,7 +10,6 @@ export interface VehicleSummary {
   modelYear?: string;
   nickname?: string;
   generation?: Generation;
-  /** Enabled remote capability names, e.g. "remoteStart". Empty when not declared. */
   capabilities: string[];
   subscriptions: SubscriptionSummary[];
   record: unknown;
@@ -75,7 +70,6 @@ function declaredList(value: unknown): unknown[] | undefined {
   return undefined;
 }
 
-/** True when the payload is shaped like a vehicle list (possibly empty). */
 export function recognizesVehicleList(value: unknown): boolean {
   const records = declaredList(value);
   if (!records) {
@@ -184,44 +178,31 @@ export function parseVehicleList(value: unknown): VehicleSummary[] {
   return out;
 }
 
-/* -------------------------------------------------------------------------- */
-/* Remote status: doors, windows, trunk, hood                                  */
-/* -------------------------------------------------------------------------- */
-
 export type OpeningKind = 'door' | 'window' | 'roof' | 'trunk' | 'hood';
 
 export interface Opening {
-  /** Stable key, e.g. "door:driver-side-door". */
   key: string;
   kind: OpeningKind;
   label: string;
-  /** true = open/ajar, false = closed, null = not reported. */
   open: boolean | null;
-  /** true = locked, false = unlocked, null = not reported. Doors and the trunk or hatch only. */
   locked: boolean | null;
 }
 
 export interface RemoteStatus {
   openings: Opening[];
-  /** All reporting doors locked = true, any unlocked = false, otherwise null. */
   doorsLocked: boolean | null;
-  /** When the vehicle last uploaded this report (Toyota's occurrenceDate), as Toyota wrote it. The report can be hours old. */
   reportedAt?: string;
-  /** The same moment in epoch milliseconds, when it parses to a plausible past time. */
   reportedAtMs?: number;
-  /** Where the vehicle was when it last reported its position (remote status `latitude`/`longitude`). */
   location?: VehicleLocation;
 }
 
 export interface VehicleLocation {
   latitude: number;
   longitude: number;
-  /** `locationAcquisitionDatetime`, when given. */
   reportedAt?: string;
   reportedAtMs?: number;
 }
 
-/** Remote status carries the last position. 0,0 and out-of-range values are not positions. */
 export function parseLocation(data: unknown, now: number = Date.now()): VehicleLocation | undefined {
   for (const root of [[], ['payload']]) {
     const latitude = num(at(data, ...root, 'latitude'));
@@ -238,7 +219,6 @@ export function parseLocation(data: unknown, now: number = Date.now()): VehicleL
   return undefined;
 }
 
-/** Great-circle distance in metres. */
 export function distanceMeters(a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }): number {
   const rad = Math.PI / 180;
   const dLat = (b.latitude - a.latitude) * rad;
@@ -342,7 +322,6 @@ function classify(section: Section): OpeningKind | undefined {
   return undefined;
 }
 
-/** Position only: "closed" is not "locked". Returns null when no position token. */
 function openState(section: Section): boolean | null {
   const tokens = section.values.map((v) => v.toLowerCase().replace(/[^a-z0-9]/g, ''));
   if (tokens.some((t) => t.includes('open') || t.includes('ajar') || t.includes('notclosed'))) {
@@ -390,7 +369,6 @@ export function parseRemoteStatus(data: unknown): RemoteStatus {
     const label = section.name || section.group;
     const key = `${kind}:${slug(label)}`;
     const open = openState(section);
-    // A hatch lock token is read for the Remote Start preparation only; doorsLocked still counts doors alone.
     const locked = kind === 'door' || kind === 'trunk' ? lockState(section) : null;
     const existing = byKey.get(key);
     if (existing) {
@@ -418,11 +396,7 @@ const REPORT_TIME_ROOTS: string[][] = [[], ['payload'], ['status', 'payload'], [
 /** 2000-01-01: anything earlier is a counter or an unset value, not a report time. */
 const EARLIEST_REPORT_MS = 946_684_800_000;
 
-/**
- * The moment the vehicle itself uploaded the report, from the fields RedLink
- * verified (`occurrenceDate`, then `lastTimestamp`). The envelope's own
- * `timestamp` is Toyota's processing time and is never read.
- */
+// The envelope's own `timestamp` is Toyota's processing time, not the vehicle's upload, and is never read.
 export function reportTime(data: unknown, now: number = Date.now()): { reportedAt?: string; reportedAtMs?: number } {
   for (const root of REPORT_TIME_ROOTS) {
     for (const key of ['occurrenceDate', 'lastTimestamp']) {
@@ -446,16 +420,9 @@ export function reportTime(data: unknown, now: number = Date.now()): { reportedA
   return {};
 }
 
-/* -------------------------------------------------------------------------- */
-/* EV status                                                                  */
-/* -------------------------------------------------------------------------- */
-
 export interface ElectricStatus {
-  /** 0 to 100, or undefined when Toyota reported nothing valid. */
   batteryPercent?: number;
-  /** undefined when the state cannot be determined. */
   charging?: boolean;
-  /** When the vehicle uploaded this EV snapshot (`vehicleInfo.acquisitionDatetime`). It is separate from the door report. */
   reportedAt?: string;
   reportedAtMs?: number;
 }
@@ -469,7 +436,6 @@ export function percentage(value: number | undefined): number | undefined {
 
 export function parseElectricStatus(data: unknown, now: number = Date.now()): ElectricStatus {
   const chargeInfo = at(data, 'vehicleInfo', 'chargeInfo') ?? at(data, 'payload', 'vehicleInfo', 'chargeInfo');
-  // RedLink's verified EV report field; reportTime applies the same date rules as the door report.
   const acquired = at(data, 'vehicleInfo', 'acquisitionDatetime') ?? at(data, 'payload', 'vehicleInfo', 'acquisitionDatetime');
   const time = acquired === undefined ? {} : reportTime({ occurrenceDate: acquired }, now);
   if (!isObject(chargeInfo)) {
@@ -496,21 +462,12 @@ export function parseElectricStatus(data: unknown, now: number = Date.now()): El
   return { batteryPercent, charging, ...time };
 }
 
-/* -------------------------------------------------------------------------- */
-/* Engine / climate                                                           */
-/* -------------------------------------------------------------------------- */
-
 export interface Telemetry {
-  /** Vehicle speed as Toyota reports it; 0 means stopped. Undefined when not reported. */
   speed?: number;
   reportedAt?: string;
   reportedAtMs?: number;
 }
 
-/**
- * Telemetry speed, RedLink's `observedSpeed` paths (`speed.value`, `speed`,
- * `vehicleSpeed.value`, `vehicleSpeed`), with the report time from `lastTimestamp`.
- */
 export function parseTelemetry(data: unknown, now: number = Date.now()): Telemetry {
   for (const root of [['payload'], []]) {
     const base = at(data, ...root);
@@ -546,13 +503,8 @@ export function parseClimateRunning(data: unknown): boolean | undefined {
   return bool(at(data, 'isRunning')) ?? bool(at(data, 'running'));
 }
 
-/* -------------------------------------------------------------------------- */
-/* Remote capability matching (port of RedLink's word-run rules)               */
-/* -------------------------------------------------------------------------- */
-
 const NEGATION_WORDS = new Set(['no', 'non', 'not', 'without', 'unavailable']);
 
-/** Splits `doorLockUnlockCapable` into lowercase words on case and separator boundaries. */
 function capabilityWords(name: string): string[] {
   const words: string[] = [];
   let current = '';
@@ -586,7 +538,6 @@ function capabilityWords(name: string): string[] {
   return words;
 }
 
-/** Every contiguous run of the name's words, concatenated, so `moonRoofCapable` yields `moonroof`. */
 function capabilityRuns(name: string): Set<string> {
   const words = capabilityWords(name);
   const runs = new Set<string>([name.toLowerCase().replace(/[^a-z0-9]/g, '')]);
@@ -600,11 +551,6 @@ function capabilityRuns(name: string): Set<string> {
   return runs;
 }
 
-/**
- * True when a reported capability name matches one of the needles and is not a
- * negated name (`noMoonroof`). Absent or unrecognized names are not support:
- * RedLink keeps optional controls hidden until the vehicle proves them.
- */
 export function hasRemoteCapability(capabilities: readonly string[], ...needles: string[]): boolean {
   const wanted = needles.map((n) => n.toLowerCase().replace(/[^a-z0-9]/g, '')).filter((n) => n !== '');
   let positive = false;
@@ -626,11 +572,6 @@ export interface PrepareCapabilities {
   lockTrunk: boolean;
 }
 
-/**
- * Which Remote Start preparation commands this vehicle supports, gated as
- * RedLink gates `power-window-close`, `sunroof-close` and `trunk-lock`:
- * not on 17CY, and only when an enabled capability name matches.
- */
 export function prepareCapabilities(vehicle: Pick<VehicleSummary, 'capabilities' | 'modelName' | 'nickname'>, generation: Generation): PrepareCapabilities {
   if (generation === '17CY') {
     return { closeWindows: false, closeMoonroof: false, lockTrunk: false };

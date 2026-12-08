@@ -2,7 +2,6 @@ import { isObject, str } from './json';
 import { validatedPayload } from './jwt';
 import { newDeviceId, type Session } from './session';
 
-/** A stalled sign-in server must not hold every poll and command behind one hung request. */
 export const AUTH_TIMEOUT_MS = 30_000;
 import {
   ACCESS_TOKEN_URL,
@@ -66,7 +65,6 @@ export interface Credentials {
   otp?: string;
 }
 
-/** A challenge older than this is dropped rather than answered. */
 export const CHALLENGE_TTL_MS = 10 * 60 * 1000;
 const MAX_STEPS = 15;
 
@@ -89,7 +87,6 @@ function settingInput(callback: Callback, value: unknown): Callback {
   return { ...callback, input: [first, ...input.slice(1)] };
 }
 
-/** Blank every callback input so no password is ever written to disk. */
 export function redactPayload(payload: Record<string, unknown>): Record<string, unknown> {
   const callbacks = payload['callbacks'];
   if (!Array.isArray(callbacks)) {
@@ -145,9 +142,6 @@ export class ToyotaAuth {
   private async authenticate(credentials: Credentials): Promise<string> {
     const pending = this.pendingFor(credentials.username);
     let payload: Record<string, unknown> = pending?.payload ?? {};
-    // A code answers only the challenge it was issued for. A fresh login makes
-    // Toyota send a new code, and a prompt shown again after a code means the
-    // code was rejected.
     let mayAnswerOtp = pending !== undefined;
     let submittedOtp = false;
 

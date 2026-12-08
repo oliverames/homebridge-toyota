@@ -23,18 +23,14 @@ interface CarState {
 
 const parked: CarState = { doorLocked: true, doorOpen: false, windowOpen: false, roofOpen: false, hatchOpen: false, hatchLocked: true, hoodOpen: false };
 
-/** A car whose state changes only when a command it accepts takes effect. */
 class FakeCar implements VehicleApi {
   sent: VehicleCommand[] = [];
   statusReads = 0;
   runningReads = 0;
   refuse = new Map<VehicleCommand, Error>();
-  /** Commands Toyota accepts but the vehicle never acts on. */
   ignore = new Set<VehicleCommand>();
   readError?: Error;
-  /** Throws from the Nth status read (1-based) onward. */
   failReadsFrom?: { n: number; error: Error };
-  /** Status reads (1-based) that answer a transient 503. */
   failReads?: Set<number>;
   running = false;
   constructor(public car: CarState) {}
@@ -110,7 +106,6 @@ describe('Remote Start preparation', () => {
     await controller.command('remoteStart');
     expect(car.sent).toEqual(['lock', 'remoteStart']);
     expect(failures).toEqual([]);
-    // One confirming read at the usual 10 second cadence for the lock, then one for the start.
     expect(sleeps).toEqual([10_000, 10_000]);
     expect(car.statusReads).toBe(2);
   });
@@ -221,14 +216,12 @@ describe('Remote Start preparation', () => {
     expect(car.statusReads).toBe(1);
   });
 
-  // 2026-11-17: the lock was accepted but a 21MM bZ took longer than 30 s to report it, so the start was never sent.
   it('waits through a slow lock report and a 503 while confirming, then starts', async () => {
     const car = new FakeCar({ ...parked, doorLocked: false });
     car.ignore.add('lock');
     car.failReads = new Set([3]);
     const { controller, failures } = setup(car);
     const command = controller.command('remoteStart');
-    // The car reports the lock only on the fifth status read (about 40 seconds in).
     const read = car.readStatus.bind(car);
     car.readStatus = async () => {
       if (car.statusReads === 4) car.car.doorLocked = true;

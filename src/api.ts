@@ -26,19 +26,14 @@ const PARK_MS = 12 * 60 * 60 * 1000;
 
 export type VehicleCommand = 'lock' | 'unlock' | 'remoteStart' | 'remoteStop' | 'closeWindows' | 'closeMoonroof' | 'lockTrunk' | 'unlockTrunk';
 
-/** The vehicle-facing operations the controller needs; the real one talks to Toyota. */
 export interface VehicleApi {
   listVehicles(): Promise<VehicleSummary[]>;
   readStatus(vin: string, generation: Generation): Promise<RemoteStatus>;
   readElectric(vin: string, generation: Generation): Promise<ElectricStatus>;
-  /** Engine (or climate, for EVs) running state, when Toyota reports it. */
   readRunning(vin: string, generation: Generation, electric: boolean): Promise<boolean | undefined>;
   sendCommand(command: VehicleCommand, vin: string, generation: Generation, electric: boolean): Promise<void>;
-  /** Asks the vehicle to upload a fresh status report. Wakes the car; callers ration it. */
   requestRefresh(vin: string, generation: Generation): Promise<void>;
-  /** Asks the vehicle for a fresh EV snapshot. Wakes the car; callers ration it. */
   requestElectricRefresh(vin: string, generation: Generation): Promise<void>;
-  /** Speed and its report time, used to tell that the vehicle is parked. */
   readTelemetry(vin: string, generation: Generation): Promise<Telemetry>;
 }
 
@@ -65,7 +60,6 @@ export class ToyotaVehicleApi implements VehicleApi {
     try {
       return parseElectricStatus((await this.client.send(() => routes.electricStatus('v3'), vin, generation)).data);
     } catch (error) {
-      // Same v3 -> v2 fallback RedLink uses; other errors propagate.
       if (error instanceof ApiHttpError && (error.status === 404 || error.status === 400)) {
         return parseElectricStatus((await this.client.send(() => routes.electricStatus('v2'), vin, generation)).data);
       }
@@ -73,7 +67,6 @@ export class ToyotaVehicleApi implements VehicleApi {
     }
   }
 
-  /** Endpoint refusals (403/404) that describe the endpoint, not the moment, are parked for 12 hours. */
   private climateStatusParkedUntil = 0;
 
   async readRunning(vin: string, generation: Generation, electric: boolean): Promise<boolean | undefined> {
@@ -101,7 +94,6 @@ export class ToyotaVehicleApi implements VehicleApi {
     try {
       await this.client.send((s) => routes.electricRefresh(s), vin, generation);
     } catch (error) {
-      // RedLink's fallback route when the v2 path is not offered for a vehicle.
       if (error instanceof ApiHttpError && (error.status === 404 || error.status === 400)) {
         await this.client.send((s) => routes.electricRefresh(s, true), vin, generation);
         return;
@@ -145,17 +137,11 @@ export class ToyotaVehicleApi implements VehicleApi {
   }
 }
 
-/**
- * 21MM EVs start and stop remotely through the shared engine-start/engine-stop remote command.
- * Verified live 2026-11-14 on a 21MM bZ: v2/electric/command startClimate answered a bare HTTP 400
- * from a request identical to RedLink's, while engine-start was accepted and engine-status confirmed
- * it running (pytoyoda reports the same for the bZ4X). The EV climate route stays for other EVs.
- */
+// On a 21MM bZ, v2/electric/command startClimate answers HTTP 400 while engine-start is accepted.
 export function usesClimateRoute(generation: Generation, electric: boolean): boolean {
   return electric && generation !== '21MM';
 }
 
-/** Maps any thrown error to the poll outcome that decides backoff or stopping. */
 export function classifyError(error: unknown): PollOutcome {
   if (error instanceof ApiHttpError && error.isRateLimited) {
     return 'rateLimited';
@@ -164,8 +150,7 @@ export function classifyError(error: unknown): PollOutcome {
     return error.status === 429 ? 'rateLimited' : 'failed';
   }
   if (error instanceof OtpRequiredError || error instanceof OtpRejectedError || error instanceof InvalidCredentialsError) {
-    // OTP required/rejected or invalid credentials: retrying only
-    // triggers more passcode texts or risks locking the account.
+    // OTP or invalid credentials: retrying triggers more passcode texts or risks locking the account.
     return 'fatal';
   }
   return 'failed';

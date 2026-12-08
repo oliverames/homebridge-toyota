@@ -8,13 +8,11 @@ import { AUTO_LOCK, type AutoLockState, type AutoLockStore, decideAutoLock, empt
 export interface VehicleState {
   status?: RemoteStatus;
   electric?: ElectricStatus;
-  /** Engine (or climate on an EV) running. */
   running?: boolean;
 }
 
 export interface ControllerListener {
   stateChanged(state: VehicleState): void;
-  /** A command failed or was not confirmed; HomeKit targets should return to reported state. */
   commandFailed(command: VehicleCommand, reason: string): void;
 }
 
@@ -27,37 +25,16 @@ export interface ControllerLog {
 export interface ControllerOptions {
   remoteStart: boolean;
   exposeBattery: boolean;
-  /** When set, Remote Start first prepares the vehicle using the commands this vehicle supports. */
   prepare?: PrepareCapabilities;
-  /** Pauses between verification reads after a command. */
   verifyDelaysMs?: number[];
-  /** True when Toyota's vehicle record says the vehicle is an EV or plug-in hybrid. */
   electricHint?: boolean;
-  /**
-   * Ask the vehicle for a fresh report once its last one is this old, at most
-   * once per this interval (RedLink's stale-report wake). 0 or unset: never.
-   */
   staleReportMs?: number;
-  /** Remembers the last wake across restarts, so a restart does not wake the car again. */
   wakeStore?: WakeStore;
-  /** Pauses between status reads while waiting for the fresh report. */
   wakeWaitDelaysMs?: number[];
-  /**
-   * Looking at the vehicle in the Home app asks for a fresh report once the
-   * last one is this old and no wake went out within it (RedLink's app-open
-   * wake, 15 minutes). 0 or unset: never.
-   */
   interestWakeMs?: number;
-  /** Something just happened (a command, a wake, the engine running): poll closely for a while. */
   onActivity?: () => void;
-  /**
-   * Ask for a fresh EV snapshot when it is this old while charging, so the
-   * charge level climbs in HomeKit (the car is on mains power then). Unset or 0: never.
-   */
   evChargingRefreshMs?: number;
-  /** Remembers the last EV refresh across restarts. */
   evWakeStore?: WakeStore;
-  /** Lock the doors once they have been reported unlocked this long with the car parked. Unset: off. */
   autoLock?: { afterMs: number; store?: AutoLockStore };
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -68,21 +45,11 @@ export interface WakeStore {
   save(wokeAt: number): void;
 }
 
-/**
- * Six reads, 10 seconds apart. OneApp uses 3 x 10 s, but a 21MM bZ has taken
- * 31 seconds to report a lock (2026-11-16), and an unconfirmed lock abandons
- * Remote Start. The reads are cheap cached GETs.
- */
+// OneApp reads 3 x 10 s, but a 21MM bZ has taken 31 s to report a lock.
 export const DEFAULT_VERIFY_DELAYS_MS = [10_000, 10_000, 10_000, 10_000, 10_000, 10_000];
-/** At most this many Home-app wakes in any 24 hours, in case a home hub reads the lock on its own. */
 export const MAX_INTEREST_WAKES_PER_DAY = 8;
-/**
- * Home hubs read every characteristic when they reconnect, which they do right
- * after a bridge restart (seen 2026-11-27). Those reads are not a person looking.
- */
 export const INTEREST_IGNORED_AFTER_START_MS = 2 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** A parked car takes a while to wake and upload; about two minutes, then the next poll picks it up. */
 export const DEFAULT_WAKE_WAIT_DELAYS_MS = [20_000, 20_000, 20_000, 30_000, 30_000];
 const PARK_MS = 12 * 60 * 60 * 1000;
 const STATUS_RETRY_MS = 5_000;
@@ -94,7 +61,6 @@ export class VehicleController {
   readonly state: VehicleState = {};
   private pending?: VehicleCommand;
   private electricParkedUntil = 0;
-  /** Consecutive 403s from the EV endpoint; one alone can be a passing outage. */
   private electricRefusals = 0;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -103,7 +69,6 @@ export class VehicleController {
   private refreshUnsupported = false;
   private waking = false;
   private lastEvWake?: number;
-  /** Telemetry answers a steady 403 for some vehicles (a 21MM bZ, 2026-11-27); park it like the EV endpoint. */
   private telemetryParkedUntil = 0;
   private evRefreshUnsupported = false;
   private interestWakes: number[] = [];
@@ -129,12 +94,10 @@ export class VehicleController {
     return this.pending !== undefined;
   }
 
-  /** EV evidence: a real charge reading beats the record hint. */
   get electricLike(): boolean {
     return this.state.electric?.batteryPercent !== undefined || this.options.electricHint === true;
   }
 
-  /** One cached-data poll. Never throws. Reads are cheap GETs and never wake the vehicle. */
   async poll(): Promise<PollOutcome> {
     let worst: PollOutcome = 'ok';
     const note = (error: unknown, what: string): void => {
@@ -199,13 +162,6 @@ export class VehicleController {
 
   lastError?: string;
 
-  /**
-   * Toyota serves the vehicle's last upload, which can be hours old on a parked
-   * car. When it is older than `staleReportMs` and no wake went out within that
-   * time, ask the vehicle for a fresh report and wait briefly for it. A wake
-   * that RedLink or the Toyota app sent shows up as a fresh report, so this
-   * plugin does not add its own on top. Never throws.
-   */
   private async refreshIfStale(): Promise<PollOutcome> {
     const staleMs = this.options.staleReportMs ?? 0;
     if (staleMs <= 0 || !this.wakeAllowed(staleMs)) {
@@ -214,11 +170,6 @@ export class VehicleController {
     return this.wake(staleMs);
   }
 
-  /**
-   * The Home app is showing this vehicle (HomeKit read the lock). Ask for a
-   * fresh report in the background when the last one is older than
-   * `interestWakeMs`, within a daily cap. Returns at once.
-   */
   noteInterest(): void {
     const minimumMs = this.options.interestWakeMs ?? 0;
     const now = this.now();
@@ -234,7 +185,6 @@ export class VehicleController {
     void this.wake(minimumMs, 'The Home app is showing the vehicle');
   }
 
-  /** True when the report is at least `minimumMs` old and no wake went out within it. */
   private wakeAllowed(minimumMs: number): boolean {
     const status = this.state.status;
     if (this.refreshUnsupported || this.pending || this.waking || !status) {
@@ -248,7 +198,6 @@ export class VehicleController {
     return !(this.lastWake !== undefined && now - this.lastWake >= 0 && now - this.lastWake < minimumMs);
   }
 
-  /** Sends refresh-status and waits briefly for the newer report. Never throws. */
   private async wake(retryMs: number, reason?: string): Promise<PollOutcome> {
     this.waking = true;
     try {
@@ -287,7 +236,6 @@ export class VehicleController {
       return outcome === 'rateLimited' ? outcome : 'ok';
     }
     this.activity();
-    // The door refresh leaves the EV snapshot as it was, so refresh it alongside, best effort (RedLink does the same).
     if (this.options.exposeBattery && this.electricLike && !this.evRefreshUnsupported && this.now() >= this.electricParkedUntil) {
       await this.sendElectricRefresh('alongside the door report');
     }
@@ -314,11 +262,6 @@ export class VehicleController {
     return 'ok';
   }
 
-  /**
-   * While charging, the EV snapshot (charge level) only moves when the car
-   * uploads it, and the door refresh does not trigger that. Ask for a fresh one
-   * when it is `evChargingRefreshMs` old, then read it for about two minutes. Never throws.
-   */
   private async refreshElectricIfStale(): Promise<PollOutcome> {
     const intervalMs = this.options.evChargingRefreshMs ?? 0;
     const electric = this.state.electric;
@@ -372,7 +315,6 @@ export class VehicleController {
     }
   }
 
-  /** Sends the EV refresh and records it. A refusal is logged and never fails the caller's work. */
   private async sendElectricRefresh(context?: string): Promise<PollOutcome> {
     const now = this.now();
     this.lastEvWake = now;
@@ -412,12 +354,10 @@ export class VehicleController {
     }
   }
 
-  /** True when a command is running or an unlock from HomeKit replaced the episode since `state` was loaded. */
   private superseded(state: AutoLockState): boolean {
     return this.pending !== undefined || this.autoLockState !== state;
   }
 
-  /** One auto-lock decision after a poll. Never throws. */
   private async autoLockStep(mayWake: boolean): Promise<void> {
     const config = this.options.autoLock;
     const status = this.state.status;
@@ -448,7 +388,6 @@ export class VehicleController {
             this.log.debug(`Engine status read for auto-lock failed: ${describe(error)}`);
           }
         }
-        // A command (an unlock from HomeKit) or a wake may have started while reading.
         if (this.superseded(state)) {
           return;
         }
@@ -475,7 +414,6 @@ export class VehicleController {
         if (this.superseded(state)) {
           return;
         }
-        // The fresh report (if any) is in; decide again without another wake.
         await this.autoLockStep(false);
         return;
       }
@@ -493,7 +431,6 @@ export class VehicleController {
     }
   }
 
-  /** "doors locked, report 7 minutes old; EV battery 73%, not charging; engine off". */
   private summary(): string {
     const parts: string[] = [];
     const status = this.state.status;
@@ -524,14 +461,9 @@ export class VehicleController {
     }
   }
 
-  /**
-   * Sends a command, then re-reads cached status a bounded number of times to confirm.
-   * Remote Start first prepares the vehicle (see prepareForStart) when enabled.
-   */
   async command(command: VehicleCommand): Promise<void> {
     this.log.debug(`Command ${command} requested.`);
     if (this.pending === command) {
-      // A repeated tap or Siri retry: the running attempt already answers it.
       this.log.debug(`Ignoring a repeated ${command}: it is already in progress.`);
       return;
     }
@@ -542,7 +474,6 @@ export class VehicleController {
     }
     this.pending = command;
     if (command === 'unlock' && this.options.autoLock) {
-      // A deliberate unlock starts a new episode and holds auto-lock off for a while.
       this.autoLockState = { ...emptyAutoLockState(), lastUserUnlock: this.now() };
       this.saveAutoLockState();
     }
@@ -567,12 +498,6 @@ export class VehicleController {
     }
   }
 
-  /**
-   * Sends one command and confirms it from the vehicle's next reports (see
-   * DEFAULT_VERIFY_DELAYS_MS). Returns undefined when confirmed, else why not.
-   * `last` is true for the user's own command: it then ends the pending state
-   * before the final state is published so HomeKit settles on what was reported.
-   */
   private async sendAndConfirm(command: VehicleCommand, last: boolean): Promise<string | undefined> {
     try {
       await this.api.sendCommand(command, this.vin, this.generation, this.electricLike);
@@ -624,12 +549,6 @@ export class VehicleController {
     return 'not confirmed by the vehicle yet';
   }
 
-  /**
-   * Makes the vehicle ready for Remote Start, one step at a time, each decided
-   * from a fresh status read and confirmed from the next one, so a step the
-   * vehicle already satisfies is skipped and a repeat run changes nothing.
-   * Returns undefined when it is safe to start, else the reason it is not.
-   */
   private async prepareForStart(capabilities: PrepareCapabilities): Promise<string | undefined> {
     try {
       this.state.status = await this.readStatusRetryingOnce();
@@ -694,7 +613,6 @@ export class VehicleController {
     return undefined;
   }
 
-  /** A transient 500/503 gets one more try after a short pause; anything else fails at once. */
   private async readStatusRetryingOnce(): Promise<RemoteStatus> {
     try {
       return await this.api.readStatus(this.vin, this.generation);
@@ -746,12 +664,10 @@ interface PrepareStep {
   supported: boolean;
 }
 
-/** Everything but the engine and climate commands is confirmed from the status report. */
 function readsStatus(command: VehicleCommand): boolean {
   return command !== 'remoteStart' && command !== 'remoteStop';
 }
 
-/** 400 and 404 describe the endpoint itself; a 403 only does when it keeps happening. */
 function endpointRefusal(error: unknown): 'permanent' | 'forbidden' | undefined {
   if (error instanceof ApiHttpError && (error.status === 400 || error.status === 404)) {
     return 'permanent';
@@ -762,7 +678,6 @@ function endpointRefusal(error: unknown): 'permanent' | 'forbidden' | undefined 
   return undefined;
 }
 
-/** "40 minutes", "3.2 hours". */
 export function formatAge(ms: number): string {
   const minutes = Math.round(ms / 60_000);
   if (minutes < 90) {

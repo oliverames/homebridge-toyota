@@ -2,22 +2,14 @@ export interface BackoffInput {
   baseMs: number;
   consecutiveFailures: number;
   rateLimited: boolean;
-  /** 0..1, injected so the function stays deterministic. */
   jitter?: number;
 }
 
 export const MAX_BACKOFF_MS = 60 * 60 * 1000;
-/** Interval while something just happened (a command, a wake, the engine running). Reads are cached GETs. */
 export const FAST_POLL_MS = 60 * 1000;
-/** How long fast polling lasts after the latest activity. */
 export const FAST_POLL_WINDOW_MS = 10 * 60 * 1000;
 export const RATE_LIMIT_FLOOR_MS = 15 * 60 * 1000;
 
-/**
- * Delay before the next poll. Healthy polls keep the configured interval; each
- * consecutive failure doubles it (capped at one hour). A 429 never retries
- * sooner than 15 minutes.
- */
 export function nextDelayMs({ baseMs, consecutiveFailures, rateLimited, jitter = 0 }: BackoffInput): number {
   let delay = baseMs;
   if (consecutiveFailures > 0) {
@@ -29,10 +21,8 @@ export function nextDelayMs({ baseMs, consecutiveFailures, rateLimited, jitter =
   return Math.round(delay * (1 + 0.1 * jitter));
 }
 
-/** `fatal` stops polling until restarted, by Homebridge or by the platform when a new session appears (bad credentials or a pending passcode: retrying would spam Toyota). */
 export type PollOutcome = 'ok' | 'failed' | 'rateLimited' | 'fatal';
 
-/** Self-rescheduling poll loop. The task must report its outcome and must never throw. */
 export class Poller {
   private timer?: NodeJS.Timeout;
   private failures = 0;
@@ -49,10 +39,6 @@ export class Poller {
     private readonly debug: (message: string) => void = () => {},
   ) {}
 
-  /**
-   * Poll every minute until `until`. A healthy wait that is longer is cut short.
-   * Backoff after failures and the 429 floor still win.
-   */
   hurry(until: number): void {
     this.fastUntil = Math.max(this.fastUntil, until);
     if (this.stopped || this.running || this.failures > 0 || this.dueAt === undefined) {

@@ -22,7 +22,6 @@ export function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
 
 export type Handler = (url: string, init: RequestInit | undefined) => Response | Promise<Response>;
 
-/** A fetch double that records calls. No test ever touches the network. */
 export function mockFetch(handler: Handler): { fn: FetchFn; calls: { url: string; init: RequestInit | undefined }[] } {
   const calls: { url: string; init: RequestInit | undefined }[] = [];
   const fn = (async (input: string | URL | Request, init?: RequestInit) => {

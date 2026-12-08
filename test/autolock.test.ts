@@ -51,7 +51,6 @@ describe('auto-lock policy', () => {
   });
   it('asks for a fresh report when the lock report or telemetry is old, within its own limits', () => {
     expect(decide(ready(), status(false, { ageMs: 20 * MIN })).action).toBe('wake');
-    // Old telemetry no longer needs a wake: the car reporting off is the parked evidence.
     expect(decide(ready(), status(false), { telemetry: { speed: 0, reportedAtMs: NOW - 20 * MIN } }).action).toBe('lock');
     expect(decide({ ...ready(), evidenceWakes: AUTO_LOCK.maxEvidenceWakes }, status(false, { ageMs: 20 * MIN })).action).toBe('none');
     expect(decide({ ...ready(), evidenceWakes: 1, lastEvidenceWake: NOW - 5 * MIN }, status(false, { ageMs: 20 * MIN })).action).toBe('none');

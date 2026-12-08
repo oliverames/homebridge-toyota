@@ -17,31 +17,21 @@ export interface AccessoryOptions {
   exposeOpenings: boolean;
   exposeBattery: boolean;
   remoteStart: boolean;
-  /** The vehicle has a remote hatch lock command; a Hatch lock appears once it also reports a hatch lock value. */
   hatchLock?: boolean;
-  /** The name used for the vehicle in HomeKit ("Oliver’s Car"); every service name starts with it. */
   name?: string;
-  /** Home position for the At Home occupancy sensor. */
   home?: { latitude: number; longitude: number; radiusMeters: number };
   now?: () => number;
 }
 
 const REMOTE_START_SUBTYPE = 'remote-start';
 const AT_HOME_SUBTYPE = 'at-home';
-/** A failed lock shows Jammed for at most this long, so a stale alert does not linger. */
 export const JAMMED_MAX_MS = 60 * 60 * 1000;
 
-/** Toyota's generic labels describe a pair or a set; say so in HomeKit. */
 const FRIENDLY_LABELS: Record<string, string> = { Door: 'Front Doors', 'Rear Door': 'Rear Doors', Window: 'Windows' };
 export function friendlyLabel(label: string): string {
   return FRIENDLY_LABELS[label] ?? label;
 }
 const HATCH_LOCK_SUBTYPE = 'hatch-lock';
-/**
- * A report this old is shown as Unknown rather than a confident Locked or
- * Unlocked. With fresh-report requests every 3 hours it only happens when
- * those are failing or turned off.
- */
 export const STALE_DISPLAY_MS = 12 * 60 * 60 * 1000;
 
 export class VehicleAccessory implements ControllerListener {
@@ -55,16 +45,13 @@ export class VehicleAccessory implements ControllerListener {
   private hatch?: Service;
   private atHome?: Service;
   private loggedAtHome?: boolean;
-  /** When a lock attempt failed; the Doors show Jammed until a locked report, a new command, or JAMMED_MAX_MS. */
   private jammedAt?: number;
   private reportedHatch = LOCK_UNKNOWN;
   private openingsLogged = false;
-  /** Last value logged per opening key, so each open or close is logged once. */
   private readonly openingStates = new Map<string, boolean>();
   private loggedCharging?: boolean;
   private loggedRunning?: boolean;
   private readonly now: () => number;
-  /** Toyota sign-in needs attention: HomeKit shows No Response instead of stale values. */
   private unavailable = false;
   private readonly prefix: string;
 
@@ -87,15 +74,12 @@ export class VehicleAccessory implements ControllerListener {
       .setCharacteristic(C.SerialNumber, vehicle.vin)
       .setCharacteristic(C.FirmwareRevision, PLUGIN_VERSION);
 
-    // Doors: the one native service every Toyota with remote lock maps to.
     this.lock =
       accessory.services.find((s) => s.UUID === S.LockMechanism.UUID && !s.subtype) ?? accessory.addService(S.LockMechanism, 'Doors');
     this.name(this.lock, 'Doors');
-    // The Home app tile and Siri answers follow the primary service.
     this.lock.setPrimaryService(true);
     this.lock.getCharacteristic(C.LockCurrentState).onGet(() => {
       this.ensureAvailable();
-      // The Home app reading the lock means someone is looking at the car.
       this.controller?.noteInterest();
       return this.jammedAt !== undefined ? this.Characteristic.LockCurrentState.JAMMED : this.reportedLock;
     });
@@ -133,12 +117,6 @@ export class VehicleAccessory implements ControllerListener {
     this.controller = controller;
   }
 
-  /**
-   * Sets the name Siri and the Home app use. Name changes every start, but
-   * ConfiguredName is written only while it is empty, so a rename in the Home
-   * app is never overwritten. Names carry the vehicle's name, so "Window" or
-   * "Door" never collides with the house's own sensors.
-   */
   private name(service: Service, label: string): void {
     const { Characteristic: C } = this;
     const full = this.prefix && !label.toLowerCase().startsWith(this.prefix.toLowerCase()) ? `${this.prefix} ${label}` : label;
@@ -146,8 +124,6 @@ export class VehicleAccessory implements ControllerListener {
     if (!service.testCharacteristic(C.ConfiguredName)) {
       service.addOptionalCharacteristic(C.ConfiguredName);
     }
-    // Remember which names the plugin wrote, so a later name change in the
-    // settings renames them, while a name set in the Home app is never touched.
     const context = this.accessory.context as { toyotaNames?: Record<string, string> };
     context.toyotaNames ??= {};
     const key = service.subtype ?? service.UUID;
@@ -161,7 +137,6 @@ export class VehicleAccessory implements ControllerListener {
     }
   }
 
-  /** While Toyota sign-in needs attention, reads and writes answer No Response. */
   setUnavailable(unavailable: boolean): void {
     if (unavailable !== this.unavailable) {
       this.log.info(unavailable ? 'HomeKit shows the vehicle as not responding until you sign in to Toyota again.' : 'HomeKit shows the vehicle again.');
@@ -226,11 +201,6 @@ export class VehicleAccessory implements ControllerListener {
     this.dispatch(value === this.Characteristic.LockTargetState.SECURED ? 'lock' : 'unlock');
   }
 
-  /**
-   * HAP gives set handlers only a few seconds, but Toyota commands are
-   * asynchronous, so the command runs in the background and HomeKit shows
-   * "Locking..." until the vehicle reports the change or the attempt is abandoned.
-   */
   private dispatch(command: VehicleCommand): void {
     const controller = this.controller;
     this.log.info(`HomeKit asked to ${REQUEST_WORDS[command]}.`);
@@ -252,7 +222,6 @@ export class VehicleAccessory implements ControllerListener {
     const { Characteristic: C } = this;
     this.log.warn(`${command} did not complete (${reason}); showing the vehicle's reported state.`);
     if (command === 'lock' && reason !== 'another command is in progress' && this.reportedLock !== LOCK_SECURED) {
-      // The car did not lock: say so the native way. The Home app treats Jammed as an alert.
       this.jammedAt = this.now();
       this.log.warn('The doors did not lock; HomeKit shows them as Jammed until the vehicle reports them locked.');
       this.lock.updateCharacteristic(C.LockTargetState, LOCK_SECURED);
@@ -266,7 +235,6 @@ export class VehicleAccessory implements ControllerListener {
     }
   }
 
-  /** At Home: the last reported position within the configured radius of home. Coordinates are never logged. */
   private updateAtHome(status: RemoteStatus): void {
     const home = this.options.home;
     const location = status.location;
@@ -354,7 +322,6 @@ export class VehicleAccessory implements ControllerListener {
           }
           this.openingStates.set(opening.key, open);
           service.updateCharacteristic(C.ContactSensorState, value);
-          // A position from a report too old to trust is flagged, not presented as current.
           service.updateCharacteristic(C.StatusFault, tooOld ? C.StatusFault.GENERAL_FAULT : C.StatusFault.NO_FAULT);
         }
       }
@@ -406,7 +373,6 @@ function asLocked(state: number): boolean | null {
   return state === LOCK_SECURED ? true : state === LOCK_UNSECURED ? false : null;
 }
 
-/** The hatch's own lock value: locked only if every reporting hatch is, unlocked if any is not. */
 export function hatchLocked(status: RemoteStatus): boolean | null {
   const values = status.openings.filter((o) => o.kind === 'trunk' && o.locked !== null).map((o) => o.locked);
   if (values.length === 0) {
@@ -415,7 +381,6 @@ export function hatchLocked(status: RemoteStatus): boolean | null {
   return values.every((v) => v === true);
 }
 
-/** Logged once per start: every opening the vehicle reports, with its position and lock value. */
 export function describeOpenings(status: RemoteStatus): string {
   const word = (v: boolean | null, yes: string, no: string): string => (v === true ? yes : v === false ? no : `no ${yes === 'open' ? 'position' : 'lock value'}`);
   const parts = status.openings.map((o) => {
@@ -425,10 +390,6 @@ export function describeOpenings(status: RemoteStatus): string {
   return `The vehicle reports: ${parts.join('; ')}.`;
 }
 
-/**
- * One line per change in the reported lock state, so a HomeKit tile that looks
- * wrong can be traced to Toyota's report: its age, and which doors lacked a lock value.
- */
 export function describeLockReport(status: RemoteStatus): string {
   const state = status.doorsLocked === true ? 'locked' : status.doorsLocked === false ? 'unlocked' : 'unknown';
   const time = status.reportedAt ? `Toyota report from ${status.reportedAt}` : 'Toyota gave no report time';

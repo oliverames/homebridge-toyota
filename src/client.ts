@@ -21,7 +21,6 @@ export class ApiHttpError extends Error {
   get isRateLimited(): boolean {
     return this.status === 429;
   }
-  /** Toyota said the access token itself has expired: a definite answer, not a gateway outage. */
   get isTokenExpired(): boolean {
     return this.isAuthFailure && /jwt expired|token (has )?expired|expired token/i.test(this.body);
   }
@@ -36,11 +35,7 @@ export class OperationRejectedError extends Error {
   }
 }
 
-/**
- * 403s that keep surviving successful token refreshes point at the client key,
- * not the login. A single one does not: Toyota also answers 403 while its
- * gateway is unhealthy.
- */
+// A single 403 does not blame the client key: Toyota also answers 403 while its gateway is unhealthy.
 export class ClientKeyRejectedError extends Error {
   constructor() {
     super(
@@ -51,7 +46,6 @@ export class ClientKeyRejectedError extends Error {
 
 export class UnsupportedError extends Error {}
 
-/** Pulls the first human-readable refusal reason out of an error body, as RedLink does. */
 export function refusalReason(body: string): string | undefined {
   let parsed: unknown;
   try {
@@ -117,7 +111,6 @@ export interface RequestContext {
   correlationId?: string;
 }
 
-/** Header set mirrors OneApp v3.5.0 BasicInterceptor as ported by RedLink. */
 export function buildHeaders(ctx: RequestContext, route: Route): Record<string, string> {
   const headers: Record<string, string> = {
     authorization: `Bearer ${ctx.session.accessToken}`,
@@ -155,8 +148,6 @@ export function routeUrl(route: Route): string {
   return new URL(route.path, route.servicesGateway ? SERVICES_GATEWAY : API_GATEWAY).toString();
 }
 
-/* Routes (paths come from RedLink's ToyotaRequestFactory). */
-
 export const routes = {
   vehicles: (): Route => ({ method: 'GET', path: 'v2/vehicle/guid' }),
   status: (g: Generation): Route => ({
@@ -173,7 +164,6 @@ export const routes = {
       ? { method: 'GET', path: 'v2/telemetry', extraHeaders: { GENERATION: '17CY' } }
       : { method: 'GET', path: 'v3/telemetry', extraHeaders: { GENERATION: g } },
   electricStatus: (version: 'v3' | 'v2' = 'v3'): Route => ({ method: 'GET', path: `${version}/electric/status` }),
-  /** Lock/unlock/engine-start/engine-stop on every generation except 24MM (GraphQL). */
   remoteCommand: (command: RemoteCommand, g: Generation, session: Session, vin: string): Route => {
     if (g === '17CY') {
       const legacy = LEGACY_CODES[command];
@@ -189,10 +179,6 @@ export const routes = {
     }
     return { method: 'POST', path: 'v1/global/remote/command', body: { command, autoFixPopup: false } };
   },
-  /**
-   * Asks the vehicle to upload a fresh status report (RedLink's `refreshStatus`).
-   * This wakes the car, so the controller rations it. 24MM uses a GraphQL mutation instead and is not supported here.
-   */
   refreshStatus: (g: Generation, session: Session, vin: string): Route => {
     if (g === '24MM') {
       throw new UnsupportedError('Requesting a fresh report is not available on 24MM vehicles yet.');
@@ -206,10 +192,6 @@ export const routes = {
     }
     return { method: 'POST', path: 'v1/global/remote/refresh-status', body: { guid: session.guid, deviceId: session.deviceId, vin } };
   },
-  /**
-   * Asks the vehicle for a fresh EV snapshot (charge level and state), RedLink's
-   * `electricRefresh`. The door refresh does not update it. May wake the car.
-   */
   electricRefresh: (session: Session, legacyPath = false): Route => ({
     method: 'POST',
     path: legacyPath ? 'v1/global/remote/electric/realtime-status' : 'v2/electric/realtime-status',
@@ -239,7 +221,6 @@ export type RemoteCommand =
   | 'trunk-lock'
   | 'trunk-unlock';
 
-/** 17CY has no window, moonroof or hatch commands (RedLink lists them for 17CYPLUS, 21MM and 24MM only). */
 const LEGACY_CODES: Partial<Record<RemoteCommand, [string, number]>> = {
   'door-lock': ['DL', 1],
   'door-unlock': ['DL', 2],
@@ -253,7 +234,6 @@ export interface ClientLogger {
   warn(message: string, ...args: unknown[]): void;
 }
 
-/** "access token valid 30 min, sign-in valid 90 days" — times only, never the tokens. */
 export function describeSession(session: Session, now: number): string {
   const access = Math.round((session.expiresAt - now) / 60_000);
   const signIn = expiryMs(session.refreshToken);
@@ -261,7 +241,6 @@ export function describeSession(session: Session, now: number): string {
   return `access token valid ${access} min${days === undefined ? '' : `, sign-in valid ${days} days`}`;
 }
 
-/** The kind of network failure, without URLs or bodies. */
 export function networkReason(error: unknown): string {
   if (error instanceof Error) {
     const cause = (error as { cause?: { code?: unknown } }).cause;
@@ -271,24 +250,19 @@ export function networkReason(error: unknown): string {
   return 'unknown error';
 }
 
-/** Minimum gap between refreshes forced by a 401/403. */
 export const FORCED_REFRESH_COOLDOWN_MS = 5 * 60 * 1000;
-/** Consecutive refreshed-and-still-refused requests before the client key is blamed. */
 export const KEY_REJECTION_THRESHOLD = 3;
 
 export interface ClientOptions {
   forcedRefreshCooldownMs?: number;
-  /** 1 for a one-shot check (the settings page), where there is no later request to wait for. */
   keyRejectionThreshold?: number;
 }
 
 export class ToyotaClient {
   private session?: Session;
   private inflight?: Promise<Session>;
-  /** mtime of the session file as this client last read or wrote it. */
   private seenMtime?: number;
   private lastForcedRefreshAt?: number;
-  /** Consecutive requests refused even with a freshly refreshed token. */
   private keyRejections = 0;
   private readonly forcedRefreshCooldownMs: number;
   private readonly keyRejectionThreshold: number;
@@ -306,7 +280,6 @@ export class ToyotaClient {
     this.keyRejectionThreshold = options.keyRejectionThreshold ?? KEY_REJECTION_THRESHOLD;
   }
 
-  /** Returns a usable session, refreshing or signing in at most once at a time. */
   async ensureSession(forceRefresh = false): Promise<Session> {
     this.inflight ??= this.resolveSession(forceRefresh).finally(() => {
       this.inflight = undefined;
@@ -314,10 +287,6 @@ export class ToyotaClient {
     return this.inflight;
   }
 
-  /**
-   * True when the session file was written by someone else (the settings UI
-   * after a sign-in) since this client last read or wrote it.
-   */
   sessionFileChanged(): boolean {
     const mtime = this.store.mtimeMs();
     return mtime !== undefined && mtime !== this.seenMtime;
@@ -381,13 +350,7 @@ export class ToyotaClient {
     return session;
   }
 
-  /**
-   * One request, with a single refresh-and-retry on 401/403. Optional reads
-   * (`authRetry: false`) skip that: some endpoints answer a steady 403 for a
-   * vehicle or account (telemetry and location on a 21MM bZ, 2026-11-27), and
-   * treating that as a sign-in problem would force refreshes and, after three,
-   * blame the client key.
-   */
+  // Optional reads skip the auth retry: some endpoints answer a steady 403 for a vehicle or account.
   async send(makeRoute: (session: Session) => Route, vin: string, generation: Generation, options: { authRetry?: boolean } = {}): Promise<Envelope> {
     if (options.authRetry === false) {
       const session = await this.ensureSession();
@@ -396,13 +359,6 @@ export class ToyotaClient {
     return this.withAuthRetry((session) => this.sendOnce(makeRoute(session), session, vin, generation));
   }
 
-  /**
-   * Runs a request; on 401/403 refreshes the token once and retries once.
-   * Toyota answers transient 403s while its gateway is unhealthy, so forced
-   * refreshes are rate limited (each one hits the sign-in server, which answers
-   * 429 when hammered), and a 403 that survives a fresh token is only blamed on
-   * the client key after it has happened several times in a row.
-   */
   private async withAuthRetry<T>(run: (session: Session) => Promise<T>): Promise<T> {
     try {
       const result = await run(await this.ensureSession());
@@ -441,7 +397,6 @@ export class ToyotaClient {
     );
     const body = route.body === undefined ? undefined : JSON.stringify(route.body);
     if (route.method !== 'GET') {
-      // Header names and the redacted body only, so a refused command can be compared with RedLink's request.
       this.log.debug(`${route.method} ${route.path} headers [${Object.keys(headers).sort().join(', ')}] body ${redact(body ?? '')}`);
     }
     const started = this.now();
@@ -477,7 +432,6 @@ export class ToyotaClient {
     return envelope;
   }
 
-  /** 24MM remote commands go through AppSync GraphQL. */
   async sendGraphQLCommand(command: RemoteCommand, vin: string): Promise<Envelope> {
     const graphqlKey = this.config.graphqlApiKey;
     if (!graphqlKey) {

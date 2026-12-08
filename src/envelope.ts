@@ -3,7 +3,6 @@ import { isObject, str } from './json';
 export interface Envelope {
   status?: string;
   message?: string;
-  /** `payload` when present, else the whole parsed body. */
   data: unknown;
   raw: unknown;
 }
@@ -52,11 +51,7 @@ function isSuccessCode(value: string): boolean {
   return Number.isInteger(numeric) && numeric >= 200 && numeric < 300;
 }
 
-/**
- * Toyota's success codes are not a closed set (`OSS-001`, `ONE-GLOBAL-RS-10000`
- * accompany "Request Processed successfully"), so an unknown code is a failure
- * only when no accompanying text reports success.
- */
+// Toyota's success codes are not a closed set, so an unknown code fails only when no text reports success.
 function reportsSuccess(texts: (string | undefined)[]): boolean {
   return texts.some((text) => {
     if (!text) {
@@ -123,10 +118,7 @@ export function findRejection(envelope: Envelope): Rejection | undefined {
   return rejectionIn(envelope.raw, envelope.message) ?? rejectionIn(envelope.data, envelope.message);
 }
 
-/**
- * JSON.parse with a fixed message: Node's own SyntaxError quotes the start of
- * the body, which is how an HTML error page (or worse) would reach the log.
- */
+// Fixed message: Node's SyntaxError quotes the start of the body, which would put an HTML error page in the log.
 export function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);

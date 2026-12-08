@@ -13,7 +13,6 @@ export interface Session {
   username: string;
 }
 
-/** Refresh when the access token has 5 minutes or less left (matches RedLink). */
 export const REFRESH_LEEWAY_MS = 5 * 60 * 1000;
 
 export function requiresRefresh(session: Session, nowMs = Date.now(), leewayMs = REFRESH_LEEWAY_MS): boolean {
@@ -42,7 +41,6 @@ export function isSession(value: unknown): value is Session {
   );
 }
 
-/** Small JSON file store, mode 0600, written atomically. */
 export class FileStore<T> {
   constructor(
     private readonly path: string,
@@ -61,7 +59,6 @@ export class FileStore<T> {
     }
   }
 
-  /** Last-modified time of the file, or undefined when it does not exist. A cheap change check. */
   mtimeMs(): number | undefined {
     try {
       return statSync(this.path).mtimeMs;

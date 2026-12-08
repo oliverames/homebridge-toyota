@@ -1,5 +1,3 @@
-// Synthetic payloads shaped like the responses RedLink parses. Not captured data.
-
 export const vehicleList = {
   status: 'SUCCESS',
   payload: [

@@ -265,7 +265,6 @@ describe('fresh report requests', () => {
 
   it('asks for a fresh report when the last one is stale, and shows it when it arrives', async () => {
     const api = new FakeApi();
-    // Toyota's cached report says unlocked, 3.2 hours old; the car's fresh report says locked.
     api.statuses = [report(false, 3.2 * HOUR), report(false, 3.2 * HOUR), report(true, 0)];
     const { controller, store, lines, states } = wakeSetup(api);
     expect(await controller.poll()).toBe('ok');
@@ -401,14 +400,12 @@ describe('auto-lock through the controller', () => {
 
   it('does not lock a car that was only just unlocked', async () => {
     const t = car([doors(false, 2 * MIN), doors(false, 2 * MIN), doors(true, 0)], { speed: 0, reportedAtMs: NOW - MIN });
-    // Unlocked since 2 minutes ago is not long enough yet.
     await t.controller.poll();
     expect(t.api.sent).toEqual([]);
   });
 
   it('locks once the unlock is old enough and the evidence is fresh', async () => {
     const t = car([doors(false, 3 * MIN), doors(true, 0)], { speed: 0, reportedAtMs: NOW - MIN });
-    // Seen unlocked since an older report earlier in the episode.
     (t.controller as unknown as { autoLockState: object }).autoLockState = { attempts: 0, evidenceWakes: 0, unlockedSince: NOW - 30 * MIN };
     await t.controller.poll();
     expect(t.api.sent).toEqual(['lock']);
