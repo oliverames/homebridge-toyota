@@ -158,6 +158,18 @@ describe("refusal reason from Toyota's body", () => {
     expect(out).not.toContain('TESTVIN0000000001');
     expect(out).toContain('…0001');
   });
+
+  it('does not corrupt 17-letter words, partial key names, or closing delimiters while still redacting VINs, coordinates, and passcodes', () => {
+    const preserved = redact('telecommunication chargingRefreshMs flat=true kevin: hello Error(lat=44.475) [lng=-73.212]');
+    expect(preserved).toBe('telecommunication chargingRefreshMs flat=true kevin: hello Error(lat="[redacted]") [lng="[redacted]"]');
+
+    const redacted = redact(`vin=${VIN.toLowerCase()} ${VIN.toLowerCase()} ${VIN} otp=482910 "passcode":"9911" {"latitude":44.475,"longitude":-73.212}`);
+    expect(redacted).toContain(`…${VIN.slice(-4).toLowerCase()}`);
+    expect(redacted).toContain(`…${VIN.slice(-4)}`);
+    for (const secret of [VIN.toLowerCase(), VIN, '482910', '9911', '44.475', '-73.212']) {
+      expect(redacted, secret).not.toContain(secret);
+    }
+  });
 });
 
 describe('refresh-status request (pinned against RedLink ToyotaRequestFactory .refreshStatus)', () => {
