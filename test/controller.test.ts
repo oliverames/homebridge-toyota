@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { VehicleApi, VehicleCommand } from '../src/api';
 import { OtpRequiredError } from '../src/auth';
 import { ApiHttpError, ClientKeyRejectedError } from '../src/client';
+import { parseConfig } from '../src/config';
 import { type ControllerListener, VehicleController, type VehicleState } from '../src/controller';
 import type { ElectricStatus, RemoteStatus, Telemetry } from '../src/parse';
 
@@ -304,6 +305,35 @@ describe('fresh report requests', () => {
     const { controller, lines } = wakeSetup(api);
     await controller.poll();
     expect(lines.at(-1)).toContain('has not sent a fresh report yet');
+  });
+
+  it('with the default config (wake opt-in off), a stale report never wakes the car', async () => {
+    const config = parseConfig({ username: 'a@b.c', password: 'pw', apiKey: 'k' }).config!;
+    expect(config.staleReportHours).toBe(0);
+    const api = new FakeApi();
+    api.statuses = [report(true, 10 * HOUR)];
+    await wakeSetup(api, undefined, config.staleReportHours * HOUR).controller.poll();
+    expect(api.refreshes).toBe(0);
+  });
+
+  it('with staleReportHours opted in, a stale report wakes the car once', async () => {
+    const config = parseConfig({ username: 'a@b.c', password: 'pw', apiKey: 'k', staleReportHours: 3 }).config!;
+    const api = new FakeApi();
+    api.statuses = [report(true, 4 * HOUR)];
+    await wakeSetup(api, undefined, config.staleReportHours * HOUR).controller.poll();
+    expect(api.refreshes).toBe(1);
+  });
+
+  it('a refused wake (not a 429) keeps the cached report, polls ok, and is not retried within the interval', async () => {
+    const api = new FakeApi();
+    api.statuses = [report(true, 4 * HOUR)];
+    api.refreshError = new Error('boom');
+    const { controller, lines } = wakeSetup(api);
+    expect(await controller.poll()).toBe('ok');
+    expect(api.refreshes).toBe(1);
+    expect(await controller.poll()).toBe('ok');
+    expect(api.refreshes).toBe(1);
+    expect(lines.some((l) => l.startsWith('warn:Toyota refused the request for a fresh report'))).toBe(true);
   });
 
   it('a report without a time counts as stale; turned off, it never wakes', async () => {

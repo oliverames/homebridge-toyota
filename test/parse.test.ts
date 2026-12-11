@@ -140,7 +140,9 @@ describe('engine and climate', () => {
     expect(parseEngineRunning({ running: true })).toBe(true);
     expect(parseEngineRunning({ status: '0' })).toBe(false);
     expect(parseEngineRunning({})).toBeUndefined();
+    expect(parseClimateRunning({ isRunning: true })).toBe(true);
     expect(parseClimateRunning({ isRunning: false })).toBe(false);
+    expect(parseClimateRunning({ running: true })).toBe(true);
     expect(parseClimateRunning({})).toBeUndefined();
   });
 });

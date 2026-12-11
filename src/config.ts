@@ -5,8 +5,9 @@ import { DEFAULT_AUTO_LOCK_MINUTES } from './autolock';
 export const MIN_POLL_MINUTES = 5;
 export const DEFAULT_POLL_MINUTES = 5;
 export const MAX_POLL_MINUTES = 24 * 60;
-// The shortest allowed, to protect the 12 V battery.
-export const DEFAULT_STALE_REPORT_HOURS = 3;
+// Waking the car is opt-in (default 0 = never), off unless the user sets
+// staleReportHours at or above the minimum, to protect the 12 V battery.
+export const DEFAULT_STALE_REPORT_HOURS = 0;
 export const MIN_STALE_REPORT_HOURS = 3;
 export const MAX_STALE_REPORT_HOURS = 48;
 
@@ -21,11 +22,11 @@ export interface ToyotaConfig {
   /** Override Toyota's reported generation (17CY, 17CYPLUS, 21MM, 24MM). */
   generation?: Generation;
   pollIntervalMinutes: number;
-  /** Ask the vehicle for a fresh report once its last one is this many hours old. 0 = never. */
+  /** Ask the vehicle for a fresh report once its last one is this many hours old. Opt-in, off by default; 0 = never, minimum when set is MIN_STALE_REPORT_HOURS. Each request wakes the car. */
   staleReportHours: number;
   /** While charging, ask for a fresh EV snapshot this often. 0 = never. */
   chargingRefreshMinutes: number;
-  /** Opening the vehicle in the Home app asks for a fresh report when the last one is 15+ minutes old. */
+  /** Opening the vehicle in the Home app asks for a fresh report when the last one is 15+ minutes old. Opt-in, off by default; each request wakes the car. */
   wakeOnHomeAppOpen: boolean;
   /** Minutes the doors must be reported unlocked, with the car parked and closed, before auto-lock locks them. Undefined: off. */
   autoLockMinutes?: number;
@@ -173,7 +174,7 @@ export function parseConfig(raw: Record<string, unknown>): ConfigResult {
       generation,
       pollIntervalMinutes,
       staleReportHours,
-      wakeOnHomeAppOpen: raw['wakeOnHomeAppOpen'] !== false,
+      wakeOnHomeAppOpen: raw['wakeOnHomeAppOpen'] === true,
       chargingRefreshMinutes,
       autoLockMinutes,
       exposeOpenings: raw['exposeOpenings'] !== false,

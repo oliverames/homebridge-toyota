@@ -19,14 +19,21 @@ describe('parseConfig', () => {
     expect(r.warnings).toHaveLength(1);
     expect(parseConfig({ ...base, pollIntervalMinutes: 15 }).config?.pollIntervalMinutes).toBe(15);
   });
-  it('asks for a fresh report after 3 hours by default, never more often, and 0 turns it off', () => {
-    expect(parseConfig(base).config?.staleReportHours).toBe(3);
+  it('vehicle wake is opt-in and off by default, with a minimum interval when set', () => {
+    // Off by default: no stale-report wake and no Home app wake until opted in.
+    expect(parseConfig(base).config?.staleReportHours).toBe(0);
+    expect(parseConfig(base).config?.wakeOnHomeAppOpen).toBe(false);
+    // Opting in below the minimum is clamped to the minimum (protects the 12 V battery and rate limits).
     const r = parseConfig({ ...base, staleReportHours: 1 });
     expect(r.config?.staleReportHours).toBe(3);
     expect(r.warnings.join(' ')).toContain('staleReportHours');
     expect(parseConfig({ ...base, staleReportHours: 0 }).config?.staleReportHours).toBe(0);
     expect(parseConfig({ ...base, staleReportHours: 6 }).config?.staleReportHours).toBe(6);
-    expect(parseConfig(base).config?.wakeOnHomeAppOpen).toBe(true);
+    // An invalid value falls back to off, not to waking.
+    const invalid = parseConfig({ ...base, staleReportHours: 'soon' });
+    expect(invalid.config?.staleReportHours).toBe(0);
+    expect(invalid.warnings.join(' ')).toContain('staleReportHours');
+    expect(parseConfig({ ...base, wakeOnHomeAppOpen: true }).config?.wakeOnHomeAppOpen).toBe(true);
     expect(parseConfig({ ...base, wakeOnHomeAppOpen: false }).config?.wakeOnHomeAppOpen).toBe(false);
     expect(parseConfig(base).config?.autoLockMinutes).toBeUndefined();
     expect(parseConfig({ ...base, autoLock: { enabled: true } }).config?.autoLockMinutes).toBe(10);
