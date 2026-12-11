@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.2 - 2026-12-10
+
+- Waking the car for a fresh report is now opt-in. `staleReportHours` defaults to `0` (off) and `wakeOnHomeAppOpen` to `false`, where they were 3 hours and on. Existing installs that never set those keys stop waking the car until they opt in: set `staleReportHours` to 3 or more, or `wakeOnHomeAppOpen` to `true`. Each wake costs 12 V battery and can draw Toyota rate-limit (HTTP 429) responses, which is why the plugin no longer spends them by default. Charging and auto-lock wakes are unchanged.
+- Error paths go through the same log redaction as normal logging: the controller's `describe()` output (including VIN-path filesystem errors), token-refresh and session-save errors in the client, and unexpected commands in the accessory. Passwords, tokens, client keys, GUIDs, device IDs and full VINs cannot reach the log through those paths either.
+
 ## 0.5.1 - 2026-11-27
 
 - Auto-lock treats the car reporting off as parked. Telemetry speed is unavailable on the 21MM bZ and a position needed two fresh reports 10 minutes apart; "off" is read every poll, and the owner noted people rarely sit in a car that is off. Speed above zero, or a position that moved since the unlock, still vetoes. Every other guard is unchanged: the unlocked time, closed doors, hatch and hood, climate off, the HomeKit-unlock grace, cooldown and attempt cap, and Toyota's own refusal while moving or with a key inside.
