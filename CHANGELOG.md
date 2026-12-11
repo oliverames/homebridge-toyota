@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.3 - 2026-12-11
+
+- Log redaction now covers keyed `vin`, `latitude`, `longitude`, `lat`, `lng`, `otp` and `passcode` values as well as lowercase VINs, while avoiding over-redaction of ordinary words, partial key names, and closing delimiters in JSON or log lines.
+- Setting `chargingRefreshMinutes: 0` now also skips the best-effort EV snapshot refresh during door wakes.
+- The daily Home-app interest-wake cap is persisted across restarts, and all remaining wake paths are disclosed in the config schema and documentation.
+
 ## 0.5.2 - 2026-12-10
 
 - Waking the car for a fresh report is now opt-in. `staleReportHours` defaults to `0` (off) and `wakeOnHomeAppOpen` to `false`, where they were 3 hours and on. Existing installs that never set those keys stop waking the car until they opt in: set `staleReportHours` to 3 or more, or `wakeOnHomeAppOpen` to `true`. Each wake costs 12 V battery and can draw Toyota rate-limit (HTTP 429) responses, which is why the plugin no longer spends them by default. Charging and auto-lock wakes are unchanged.
