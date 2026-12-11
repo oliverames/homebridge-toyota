@@ -3,6 +3,7 @@ import { PLUGIN_VERSION } from './settings';
 import type { VehicleCommand } from './api';
 import type { ControllerListener, VehicleController, VehicleState } from './controller';
 import { distanceMeters, type RemoteStatus, type VehicleSummary } from './parse';
+import { redact } from './redact';
 import {
   batteryState,
   contactState,
@@ -213,7 +214,7 @@ export class VehicleAccessory implements ControllerListener {
       return;
     }
     void controller.command(command).catch((error: unknown) => {
-      this.log.error(`Unexpected error running ${command}: ${String(error)}`);
+      this.log.error(`Unexpected error running ${command}: ${redact(String(error))}`);
       this.commandFailed(command, 'unexpected error');
     });
   }

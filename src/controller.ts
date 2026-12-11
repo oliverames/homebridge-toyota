@@ -4,6 +4,7 @@ import type { ElectricStatus, Generation, PrepareCapabilities, RemoteStatus } fr
 import type { PollOutcome } from './poller';
 import { lockCommandConfirmed } from './state';
 import { AUTO_LOCK, type AutoLockState, type AutoLockStore, decideAutoLock, emptyAutoLockState } from './autolock';
+import { redact } from './redact';
 
 export interface VehicleState {
   status?: RemoteStatus;
@@ -687,5 +688,5 @@ export function formatAge(ms: number): string {
 }
 
 export function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return redact(error instanceof Error ? error.message : String(error));
 }

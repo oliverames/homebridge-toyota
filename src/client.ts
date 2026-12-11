@@ -318,7 +318,7 @@ export class ToyotaClient {
         return this.accept(refreshed);
       } catch (error) {
         if (!(error instanceof AuthHttpError) || !error.isRefreshTokenRejection) {
-          this.log.debug(`Toyota token refresh failed: ${error instanceof Error ? error.message : String(error)}`);
+          this.log.debug(`Toyota token refresh failed: ${redact(error instanceof Error ? error.message : String(error))}`);
         }
         if (!(error instanceof AuthHttpError) || !error.isRefreshTokenRejection) {
           throw error;
@@ -345,7 +345,7 @@ export class ToyotaClient {
       this.store.save(session);
       this.seenMtime = this.store.mtimeMs();
     } catch (error) {
-      this.log.warn(`Could not save the Toyota session to disk: ${String(error)}`);
+      this.log.warn(`Could not save the Toyota session to disk: ${redact(String(error))}`);
     }
     return session;
   }
