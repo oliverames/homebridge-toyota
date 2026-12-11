@@ -5,7 +5,7 @@ import { classifyError, ToyotaVehicleApi } from './api';
 import { type ChallengeStore, type PendingChallenge, ToyotaAuth } from './auth';
 import { ToyotaClient } from './client';
 import { parseConfig, type ToyotaConfig } from './config';
-import { describe, VehicleController, type WakeStore } from './controller';
+import { describe, type InterestWakeStore, VehicleController, type WakeStore } from './controller';
 import { type AutoLockStore, isAutoLockState } from './autolock';
 import { type Generation, prepareCapabilities, type VehicleSummary } from './parse';
 import { FAST_POLL_WINDOW_MS, Poller, type PollOutcome } from './poller';
@@ -157,6 +157,20 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
     return { load: () => file.load()?.wokeAt, save: (wokeAt) => file.save({ wokeAt }) };
   }
 
+  private interestWakeStore(vin: string): InterestWakeStore {
+    const file = new FileStore<{ wakes: number[] }>(
+      join(this.api.user.storagePath(), 'homebridge-toyota', `interest-wake-${vin}.json`),
+      (v): v is { wakes: number[] } => {
+        if (typeof v !== 'object' || v === null) {
+          return false;
+        }
+        const wakes = (v as { wakes?: unknown }).wakes;
+        return Array.isArray(wakes) && wakes.every((t) => typeof t === 'number' && Number.isFinite(t));
+      },
+    );
+    return { load: () => file.load()?.wakes, save: (wakes) => file.save({ wakes }) };
+  }
+
   private autoLockStore(vin: string): AutoLockStore {
     const file = new FileStore(join(this.api.user.storagePath(), 'homebridge-toyota', `autolock-${vin}.json`), isAutoLockState);
     return { load: () => file.load(), save: (state) => file.save(state) };
@@ -256,6 +270,7 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
         staleReportMs: config.staleReportHours * 60 * 60 * 1000,
         wakeStore: this.wakeStore(vehicle.vin),
         interestWakeMs: config.wakeOnHomeAppOpen ? INTEREST_WAKE_MS : 0,
+        interestWakeStore: this.interestWakeStore(vehicle.vin),
         evChargingRefreshMs: config.chargingRefreshMinutes * 60_000,
         evWakeStore: this.wakeStore(vehicle.vin, 'ev-wake'),
         onActivity: () => this.poller?.hurry(Date.now() + FAST_POLL_WINDOW_MS),

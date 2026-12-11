@@ -543,14 +543,58 @@ describe('EV charge level while charging', () => {
     expect(t.lines.some((l) => l.startsWith('warn:Toyota refused the EV refresh'))).toBe(true);
   });
 
-  it('a door wake also refreshes the EV snapshot', async () => {
+  it('a door wake also refreshes the EV snapshot when chargingRefreshMinutes is enabled', async () => {
     const api = new FakeApi();
     api.statuses = [{ openings: [], doorsLocked: true, reportedAt: 't', reportedAtMs: NOW - 5 * 60 * MIN }];
     const controller = new VehicleController('VIN', '21MM', api,
-      { remoteStart: false, exposeBattery: true, electricHint: true, staleReportMs: 3 * 60 * MIN, wakeWaitDelaysMs: [0], now: () => NOW, sleep: async () => {} },
+      { remoteStart: false, exposeBattery: true, electricHint: true, staleReportMs: 3 * 60 * MIN, evChargingRefreshMs: 30 * MIN, wakeWaitDelaysMs: [0], now: () => NOW, sleep: async () => {} },
       { stateChanged() {}, commandFailed() {} }, noop);
     await controller.poll();
     expect(api.refreshes).toBe(1);
     expect(api.evRefreshes).toBe(1);
+  });
+
+  it('a door wake skips the EV refresh when chargingRefreshMinutes is 0 or unset', async () => {
+    const api = new FakeApi();
+    api.statuses = [{ openings: [], doorsLocked: true, reportedAt: 't', reportedAtMs: NOW - 5 * 60 * MIN }];
+    const controller = new VehicleController('VIN', '21MM', api,
+      { remoteStart: false, exposeBattery: true, electricHint: true, staleReportMs: 3 * 60 * MIN, evChargingRefreshMs: 0, wakeWaitDelaysMs: [0], now: () => NOW, sleep: async () => {} },
+      { stateChanged() {}, commandFailed() {} }, noop);
+    await controller.poll();
+    expect(api.refreshes).toBe(1);
+    expect(api.evRefreshes).toBe(0);
+  });
+
+  it('persists the 8-a-day interest-wake cap across restarts', async () => {
+    let clock = NOW;
+    let savedWakes: number[] | undefined;
+    let savedWake: number | undefined;
+    const interestWakeStore = { load: () => savedWakes, save: (w: number[]) => { savedWakes = [...w]; } };
+    const wakeStore = { load: () => savedWake, save: (t: number) => { savedWake = t; } };
+    const makeController = (api: FakeApi) => new VehicleController('VIN', '21MM', api,
+      { remoteStart: false, exposeBattery: false, interestWakeMs: 15 * MIN, interestWakeStore, wakeStore, wakeWaitDelaysMs: [0], now: () => clock, sleep: async () => {} },
+      { stateChanged() {}, commandFailed() {} }, noop);
+
+    const api1 = new FakeApi();
+    api1.statuses = [{ openings: [], doorsLocked: true, reportedAt: 't', reportedAtMs: NOW - 60 * MIN }];
+    const c1 = makeController(api1);
+    await c1.poll();
+    for (let i = 0; i < 8; i++) {
+      clock += 20 * MIN;
+      c1.noteInterest();
+      await new Promise((r) => setImmediate(r));
+    }
+    expect(api1.refreshes).toBe(8);
+    expect(savedWakes).toHaveLength(8);
+
+    // Simulate restart with a fresh controller sharing the persisted stores.
+    const api2 = new FakeApi();
+    api2.statuses = [{ openings: [], doorsLocked: true, reportedAt: 't', reportedAtMs: NOW - 60 * MIN }];
+    const c2 = makeController(api2);
+    await c2.poll();
+    clock += 20 * MIN;
+    c2.noteInterest();
+    await new Promise((r) => setImmediate(r));
+    expect(api2.refreshes).toBe(0);
   });
 });

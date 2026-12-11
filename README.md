@@ -132,7 +132,7 @@ Toyota may email a one-time code the first time you sign in. The settings page h
 
 ## Behavior and limits
 
-- **Data is Toyota's cached report.** Between the car's own uploads, lock state can be hours old on a parked car. Waking the car for a fresh report is opt-in (`staleReportHours`, minimum 3, or `wakeOnHomeAppOpen`): each request wakes the car, at a cost to the 12 V battery and Toyota's rate limits. The plugin logs each lock change with the time the car sent it, so a stale-looking tile reads as old data, not a parsing error.
+- **Data is Toyota's cached report.** Between the car's own uploads, lock state can be hours old on a parked car. Waking the car for a fresh report is opt-in (`staleReportHours`, minimum 3, or `wakeOnHomeAppOpen`): each request wakes the car, at a cost to the 12 V battery and Toyota's rate limits. Two other paths wake the car outside those opt-ins: `chargingRefreshMinutes` (on by default at 30 minutes while charging; `0` turns off all EV refresh wakes) and auto-lock evidence wakes when `autoLock.enabled` is on (at most 3 per unlock, 15 minutes apart). The plugin logs each lock change with the time the car sent it, so a stale-looking tile reads as old data, not a parsing error.
 - **Failures back off.** Polling backs off up to an hour, and an HTTP 429 waits at least 15 minutes. Wrong credentials or a pending code pause polling until you sign in again.
 - **Refusals are explained.** When Toyota rejects a command, the log shows Toyota's own reason with tokens and VINs removed.
 - **Not supported:** fuel level, tire pressure, trips, climate settings, hazards, horn and charging control. [docs/design.md](docs/design.md) explains each decision.

@@ -33,6 +33,7 @@ export interface ControllerOptions {
   wakeStore?: WakeStore;
   wakeWaitDelaysMs?: number[];
   interestWakeMs?: number;
+  interestWakeStore?: InterestWakeStore;
   onActivity?: () => void;
   evChargingRefreshMs?: number;
   evWakeStore?: WakeStore;
@@ -44,6 +45,11 @@ export interface ControllerOptions {
 export interface WakeStore {
   load(): number | undefined;
   save(wokeAt: number): void;
+}
+
+export interface InterestWakeStore {
+  load(): number[] | undefined;
+  save(wakes: number[]): void;
 }
 
 // OneApp reads 3 x 10 s, but a 21MM bZ has taken 31 s to report a lock.
@@ -72,7 +78,7 @@ export class VehicleController {
   private lastEvWake?: number;
   private telemetryParkedUntil = 0;
   private evRefreshUnsupported = false;
-  private interestWakes: number[] = [];
+  private interestWakes?: number[];
   private autoLockState?: AutoLockState;
   private readonly startedAt: number;
   private autoLockReason?: string;
@@ -178,11 +184,17 @@ export class VehicleController {
       return;
     }
     this.log.debug('HomeKit read the doors and the report is old enough to ask for a fresh one.');
-    this.interestWakes = this.interestWakes.filter((t) => now - t < DAY_MS);
+    this.interestWakes ??= this.options.interestWakeStore?.load() ?? [];
+    this.interestWakes = this.interestWakes.filter((t) => now - t >= 0 && now - t < DAY_MS);
     if (this.interestWakes.length >= MAX_INTEREST_WAKES_PER_DAY) {
       return;
     }
     this.interestWakes.push(now);
+    try {
+      this.options.interestWakeStore?.save(this.interestWakes);
+    } catch (error) {
+      this.log.debug(`Could not save the interest-wake times: ${describe(error)}`);
+    }
     void this.wake(minimumMs, 'The Home app is showing the vehicle');
   }
 
@@ -237,7 +249,7 @@ export class VehicleController {
       return outcome === 'rateLimited' ? outcome : 'ok';
     }
     this.activity();
-    if (this.options.exposeBattery && this.electricLike && !this.evRefreshUnsupported && this.now() >= this.electricParkedUntil) {
+    if ((this.options.evChargingRefreshMs ?? 0) > 0 && this.options.exposeBattery && this.electricLike && !this.evRefreshUnsupported && this.now() >= this.electricParkedUntil) {
       await this.sendElectricRefresh('alongside the door report');
     }
     for (const delay of this.options.wakeWaitDelaysMs ?? DEFAULT_WAKE_WAIT_DELAYS_MS) {
