@@ -185,6 +185,14 @@ describe('logging never leaks secrets', () => {
     expect(describeError(new ApiHttpError(500, JSON.stringify({ message: `refused for ${VIN}` })))).toBe('Toyota connected services returned HTTP 500: refused for …0213.');
   });
 
+  it('describe() also redacts coordinates, passcodes and lowercase VINs', () => {
+    const line = describeError(new Error(`at {"latitude":44.475,"longitude":-73.212} lat=44.475 lng=-73.212 otp=482910 "passcode":"9911" vin=${VIN.toLowerCase()} ${VIN}`));
+    expect(line).toContain('…0213');
+    for (const secret of ['44.475', '-73.212', '482910', '9911', VIN.toLowerCase(), VIN]) {
+      expect(line, secret).not.toContain(secret);
+    }
+  });
+
   it('a poll failure logs and reports the error redacted through describe()', async () => {
     const lines: string[] = [];
     const log = { debug: (m: string) => lines.push(m), info: (m: string) => lines.push(m), warn: (m: string) => lines.push(m) };
