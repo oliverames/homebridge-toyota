@@ -7,6 +7,8 @@ description: Run targeted local verification for homebridge-toyota changes. Use 
 
 Run targeted checks for what changed before committing or handing off.
 
+Before opening a PR, run `bash scripts/check.sh` from the repo root; it is the pre-PR gate and the cloud Stop hook runs it too.
+
 ## Steps
 
 1. Run the project checks:
