@@ -132,6 +132,12 @@
         "type": "boolean",
         "default": true
       },
+      "chargingCable": {
+        "title": "Charging cable contact sensor",
+        "description": "On by default. A native contact sensor that is closed while the charging cable is plugged in, for EVs that report it. Needs EV battery on.",
+        "type": "boolean",
+        "default": true
+      },
       "exposeBattery": {
         "title": "EV battery",
         "description": "Adds a Battery service only when the vehicle reports a high-voltage charge level. Gas tank level is never exposed.",
@@ -185,7 +191,7 @@
     {
       "type": "fieldset",
       "title": "Features",
-      "items": ["combineLocks", "exposeOpenings", "exposeBattery", "remoteStart.enabled", "remoteStart.prepare", "autoLock.enabled", "autoLock.afterMinutes", "home.latitude", "home.longitude", "home.radiusMeters"]
+      "items": ["combineLocks", "exposeOpenings", "exposeBattery", "chargingCable", "remoteStart.enabled", "remoteStart.prepare", "autoLock.enabled", "autoLock.afterMinutes", "home.latitude", "home.longitude", "home.radiusMeters"]
     },
     {
       "type": "fieldset",

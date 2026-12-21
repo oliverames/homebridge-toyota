@@ -36,6 +36,8 @@ export interface ToyotaConfig {
   combineLocks: boolean;
   exposeOpenings: boolean;
   exposeBattery: boolean;
+  /** Contact sensor for the charging cable. On unless `chargingCable` or `exposeBattery` is false. */
+  chargingCable: boolean;
   remoteStartEnabled: boolean;
   /** Lock, close and check the vehicle before Remote Start. On unless `remoteStart.prepare` is false. */
   remoteStartPrepare: boolean;
@@ -185,6 +187,7 @@ export function parseConfig(raw: Record<string, unknown>): ConfigResult {
       combineLocks: raw['combineLocks'] !== false,
       exposeOpenings: raw['exposeOpenings'] !== false,
       exposeBattery: raw['exposeBattery'] !== false,
+      chargingCable: raw['chargingCable'] !== false && raw['exposeBattery'] !== false,
       remoteStartEnabled,
       remoteStartPrepare,
       graphqlApiKey: optString(raw['graphqlApiKey']),

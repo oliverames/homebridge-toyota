@@ -73,6 +73,18 @@ describe('auto-lock policy', () => {
     expect(decide(unseen, here, { telemetry: undefined })).toEqual({ action: 'lock' });
     expect(unseen.unlockedAt).toEqual({ latitude: 44.2601, longitude: -72.58 });
   });
+  it('does not take a report without positions as closed: asks for a full one, and never locks without it', () => {
+    const base = status(false);
+    const partial = { ...base, openings: base.openings.map((o) => ({ ...o, open: null })) };
+    expect(decide(ready(), partial)).toEqual({ action: 'wake', reason: 'Auto-lock needs to know the doors are closed' });
+    expect(decide({ ...ready(), evidenceWakes: AUTO_LOCK.maxEvidenceWakes }, partial)).toMatchObject({ action: 'none', reason: 'the car does not say whether these are closed: Door, Hatch, Hood' });
+    const windowOnly = { ...base, openings: base.openings.map((o) => (o.kind === 'window' ? { ...o, open: null } : o)) };
+    expect(decide(ready(), windowOnly).action).toBe('lock');
+  });
+  it('says when a wait is over, so an update can run then', () => {
+    expect(decide(emptyAutoLockState(), status(false, { ageMs: 4 * MIN }))).toMatchObject({ dueAt: NOW + 6 * MIN });
+    expect(decide({ ...ready(), lastUserUnlock: NOW - 5 * MIN }, status(false))).toMatchObject({ dueAt: NOW + 10 * MIN });
+  });
   it('fails closed on unknown lock or engine state, and never locks a moving car', () => {
     expect(decide(ready(), status(false), { telemetry: { speed: 5, reportedAtMs: NOW } })).toMatchObject({ action: 'none', reason: 'the vehicle is moving' });
     expect(decide(ready(), status(null))).toMatchObject({ action: 'none', reason: 'lock state unknown' });

@@ -42,7 +42,11 @@ export interface AutoLockInput {
   afterMs: number;
 }
 
-export type AutoLockDecision = { action: 'lock' } | { action: 'wake' } | { action: 'none'; reason: string };
+export type AutoLockDecision =
+  | { action: 'lock' }
+  | { action: 'wake'; reason: string }
+  /** `dueAt`: when the reason stops applying, if that is known. */
+  | { action: 'none'; reason: string; dueAt?: number; warn?: boolean };
 
 const fresh = (at: number | undefined, now: number): boolean => at !== undefined && now - at >= -60_000 && now - at <= AUTO_LOCK.maxObservationAgeMs;
 
@@ -73,10 +77,10 @@ export function decideAutoLock(state: AutoLockState, input: AutoLockInput): Auto
     state.evidenceWakes = 0;
   }
   if (state.lastUserUnlock !== undefined && now - state.lastUserUnlock < AUTO_LOCK.userUnlockGraceMs) {
-    return { action: 'none', reason: 'unlocked from HomeKit recently' };
+    return { action: 'none', reason: 'unlocked from HomeKit recently', dueAt: state.lastUserUnlock + AUTO_LOCK.userUnlockGraceMs };
   }
   if (now - state.unlockedSince < input.afterMs) {
-    return { action: 'none', reason: 'not unlocked long enough' };
+    return { action: 'none', reason: 'not unlocked long enough', dueAt: state.unlockedSince + input.afterMs };
   }
   if (state.lastAttempt !== undefined && now - state.lastAttempt < AUTO_LOCK.attemptCooldownMs) {
     return { action: 'none', reason: 'cooling down after an attempt' };
@@ -84,7 +88,8 @@ export function decideAutoLock(state: AutoLockState, input: AutoLockInput): Auto
   if (state.attempts >= AUTO_LOCK.maxAttempts) {
     return { action: 'none', reason: 'attempt limit reached for this unlock' };
   }
-  if (status.openings.some((o) => (o.kind === 'door' || o.kind === 'trunk' || o.kind === 'hood') && o.open === true)) {
+  const mustBeClosed = status.openings.filter((o) => o.kind === 'door' || o.kind === 'trunk' || o.kind === 'hood');
+  if (mustBeClosed.some((o) => o.open === true)) {
     return { action: 'none', reason: 'something is open' };
   }
   if (running === true) {
@@ -96,14 +101,18 @@ export function decideAutoLock(state: AutoLockState, input: AutoLockInput): Auto
   }
   const telemetryFresh = telemetry !== undefined && fresh(telemetry.reportedAtMs, now) ? telemetry : undefined;
   const locationFresh = location !== undefined && fresh(location.reportedAtMs, now) ? location : undefined;
-  if (!fresh(status.reportedAtMs, now)) {
+  // Toyota sometimes sends a lock report without positions. That does not show the doors are closed.
+  const unplaced = mustBeClosed.filter((o) => o.open === null).map((o) => o.label);
+  if (unplaced.length > 0 || !fresh(status.reportedAtMs, now)) {
     if (state.evidenceWakes >= AUTO_LOCK.maxEvidenceWakes) {
-      return { action: 'none', reason: 'fresh-report limit reached for this unlock' };
+      return unplaced.length > 0
+        ? { action: 'none', reason: `the car does not say whether these are closed: ${unplaced.join(', ')}`, warn: true }
+        : { action: 'none', reason: 'fresh-report limit reached for this unlock' };
     }
     if (state.lastEvidenceWake !== undefined && now - state.lastEvidenceWake < AUTO_LOCK.wakeIntervalMs) {
       return { action: 'none', reason: 'waiting for a fresh report' };
     }
-    return { action: 'wake' };
+    return { action: 'wake', reason: unplaced.length > 0 ? 'Auto-lock needs to know the doors are closed' : 'Auto-lock needs a recent report' };
   }
   if (telemetryFresh?.speed !== undefined && telemetryFresh.speed > 0.01) {
     return { action: 'none', reason: 'the vehicle is moving' };

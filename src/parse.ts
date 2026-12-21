@@ -423,8 +423,23 @@ export function reportTime(data: unknown, now: number = Date.now()): { reportedA
 export interface ElectricStatus {
   batteryPercent?: number;
   charging?: boolean;
+  /** The charging cable, from plugStatus. Undefined when the code is missing or not a known one. */
+  pluggedIn?: boolean;
+  plugCode?: number;
   reportedAt?: string;
   reportedAtMs?: number;
+}
+
+// Undocumented codes. 12 and 40 are confirmed on a 21MM bZ; the rest follow
+// github.com/bhaggs/ha-toyota-na: 36 plugged in, 45 charging ended, 56 and 60 DC charging.
+const UNPLUGGED_CODE = 12;
+const PLUGGED_IN_CODES = new Set([36, 40, 45, 56, 60]);
+
+function pluggedIn(code: number | undefined): boolean | undefined {
+  if (code === UNPLUGGED_CODE) {
+    return false;
+  }
+  return code !== undefined && PLUGGED_IN_CODES.has(code) ? true : undefined;
 }
 
 const STOPPED_SIGNALS = ['not', 'no_', 'complete', 'completed', 'park', 'idle', 'standby', 'disconnected', 'unplugged', 'finish', 'stopped'];
@@ -459,7 +474,8 @@ export function parseElectricStatus(data: unknown, now: number = Date.now()): El
       charging = remaining > 0 && remaining < 65535;
     }
   }
-  return { batteryPercent, charging, ...time };
+  const plugCode = num(chargeInfo['plugStatus']);
+  return { batteryPercent, charging, ...(plugCode === undefined ? {} : { plugCode, pluggedIn: pluggedIn(plugCode) }), ...time };
 }
 
 export interface Telemetry {

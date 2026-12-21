@@ -55,7 +55,7 @@ Requires Homebridge `^1.8.0 || ^2.0.0`, Node `^22 || ^24`, and a Toyota North Am
 Install the latest release where Homebridge runs:
 
 ```sh
-npm install -g https://github.com/oliverames/homebridge-toyota/releases/download/v0.6.0/homebridge-toyota-0.6.0.tgz
+npm install -g https://github.com/oliverames/homebridge-toyota/releases/download/v0.7.0/homebridge-toyota-0.7.0.tgz
 ```
 
 Then add the platform in the Homebridge UI, or in `config.json`:
@@ -81,6 +81,8 @@ Open the plugin's settings page, click **Sign in / Send code**, enter the code T
 | Door and hatch locks | Lock Mechanism "Doors" | Real lock state for both, or doors only with `combineLocks: false`. Lock and unlock send the remote command and confirm from the vehicle's next report. |
 | Doors, trunk or hatch, hood, windows, moonroof | One Contact Sensor each | Only for openings the vehicle reports a position for. |
 | EV charge level | Battery "EV Battery" | Includes low battery and charging. Fuel level is never exposed. |
+| Charging cable | Contact Sensor "Charging Cable" | Closed while plugged in. Updates when Toyota's charge data does. |
+| Remote hazard lights | HomeKit's Identify | Identify flashes the hazard lights for about 10 seconds. No tile. |
 | Remote Start (opt-in) | Switch "Remote Start" | Off by default. Prepares the vehicle first; see below. |
 
 Run the plugin in its own [child bridge](https://github.com/homebridge/homebridge/wiki/Child-Bridges) (the `_bridge` block above) so a Toyota outage or restart never touches your other accessories.
@@ -118,6 +120,7 @@ Set `remoteStart.prepare` to `false` to start immediately instead. Toyota allows
 | `combineLocks` | No | `true` | One lock for the doors and the hatch: it locks and unlocks both, and reads unlocked when either is. `false` shows a separate Hatch Lock. |
 | `exposeOpenings` | No | `true` | Contact sensors for doors, windows, trunk, hood and moonroof. |
 | `exposeBattery` | No | `true` | Battery service when a charge level is reported. |
+| `chargingCable` | No | `true` | Contact sensor for the charging cable, for EVs that report it. Needs `exposeBattery`. |
 | `remoteStart.enabled` | No | `false` | Adds the Remote Start switch. |
 | `remoteStart.prepare` | No | `true` | Lock, close and check the vehicle before starting. |
 | `graphqlApiKey` | 24MM only | (none) | AppSync key for 24MM remote commands. |
@@ -136,10 +139,11 @@ Toyota may email a one-time code the first time you sign in. The settings page h
 
 - **Data is Toyota's cached report.** Between the car's own uploads, lock state can be hours old on a parked car. Waking the car for a fresh report is opt-in (`staleReportHours`, minimum 3, `wakeOnHomeAppOpen`, or `doorCheckOnCharge`): each request wakes the car, at a cost to the 12 V battery and Toyota's rate limits. Three other paths wake the car outside those opt-ins: a lock, unlock, window or hatch command the car has not reported after a minute gets one fresh-report request; `chargingRefreshMinutes` (on by default at 30 minutes while charging; `0` turns off all EV refresh wakes) and auto-lock evidence wakes when `autoLock.enabled` is on (at most 3 per unlock, 15 minutes apart). The plugin logs each lock change with the time the car sent it, so a stale-looking tile reads as old data, not a parsing error.
 - **Failures back off.** Polling backs off up to an hour, and an HTTP 429 waits at least 15 minutes. Wrong credentials or a pending code pause polling until you sign in again.
+- **History is kept.** The plugin's own events, warnings and errors (not debug lines) also go to `<Homebridge storage>/homebridge-toyota/history.log`, up to about 2 MB, because Homebridge truncates its log.
 - **Refusals are explained.** When Toyota rejects a command, the log shows Toyota's own reason with tokens and VINs removed.
-- **Not supported:** fuel level, tire pressure, trips, climate settings, hazards, horn and charging control. [docs/design.md](docs/design.md) explains each decision.
+- **Not supported:** fuel level, tire pressure, trips, climate settings, hazard switches, horn and charging control. [docs/design.md](docs/design.md) explains each decision.
 
-**Verified live** on a 21MM bZ: sign-in with an emailed code, status polling, door lock, engine start and engine stop. The window, moonroof and hatch preparation commands and 24MM vehicles are implemented from Toyota's API but not confirmed on a real car. Reports from other models are welcome in [Issues](https://github.com/oliverames/homebridge-toyota/issues).
+**Verified live** on a 21MM bZ: sign-in with an emailed code, status polling, door lock, engine start and engine stop. The window, moonroof and hatch preparation commands, the hazard flash and 24MM vehicles are implemented from Toyota's API but not confirmed on a real car. Reports from other models are welcome in [Issues](https://github.com/oliverames/homebridge-toyota/issues).
 
 ## Architecture
 
@@ -152,6 +156,7 @@ src/
   state.ts       Pure mapping from Toyota data to HomeKit values
   controller.ts  Poll, command and Remote Start preparation logic (no HomeKit imports)
   poller.ts      Backoff and the poll loop
+  history.ts     Event history file
   ui.ts          Sign-in handlers behind the settings page
   accessory.ts   HomeKit services
   platform.ts    Homebridge platform, discovery, accessory lifecycle

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { HomebridgeAPI } from 'homebridge/lib/api';
 import type { API, Logging } from 'homebridge';
 import { describeLockReport, STALE_DISPLAY_MS, VehicleAccessory } from '../src/accessory';
-import type { VehicleApi, VehicleCommand } from '../src/api';
+import type { SignalCommand, VehicleApi, VehicleCommand } from '../src/api';
 import { VehicleController } from '../src/controller';
 import type { RemoteStatus, VehicleSummary } from '../src/parse';
 
@@ -25,7 +25,7 @@ function build(opts: { remoteStart?: boolean; exposeOpenings?: boolean; exposeBa
     exposeBattery: opts.exposeBattery ?? true,
     remoteStart: opts.remoteStart ?? false,
   });
-  const sent: VehicleCommand[] = [];
+  const sent: (VehicleCommand | SignalCommand)[] = [];
   let reads = [status(true)];
   const fake: VehicleApi = {
     listVehicles: async () => [],
@@ -203,7 +203,7 @@ describe('freshness and the hatch lock', () => {
 
   it('the Hatch lock sends trunk-lock and trunk-unlock', async () => {
     const { api, view, hatch } = make(true);
-    const sent: VehicleCommand[] = [];
+    const sent: (VehicleCommand | SignalCommand)[] = [];
     const controller = new VehicleController('V', '21MM', {
       listVehicles: async () => [], readElectric: async () => ({}), readRunning: async () => false, requestRefresh: async () => {}, requestElectricRefresh: async () => {}, readTelemetry: async () => ({}),
       readStatus: async () => withHatch(sent.at(-1) === 'unlockTrunk' ? false : true),
@@ -269,5 +269,50 @@ describe('names, metadata and availability', () => {
     expect(door.getCharacteristic(C.StatusFault).value).toBe(C.StatusFault.GENERAL_FAULT);
     view.stateChanged({ status: { ...status(true), reportedAtMs: Date.now() } });
     expect(door.getCharacteristic(C.StatusFault).value).toBe(C.StatusFault.NO_FAULT);
+  });
+});
+
+describe('charging cable and Identify', () => {
+  const make = (chargingCable: boolean) => {
+    const api = new HomebridgeAPI() as unknown as API;
+    const accessory = new api.platformAccessory('Test', api.hap.uuid.generate('cable'));
+    const lines: string[] = [];
+    const logging = { ...log, info: (m: string) => lines.push(m) } as unknown as Logging;
+    const view = new VehicleAccessory(api, logging, accessory, vehicle, { exposeOpenings: false, exposeBattery: true, remoteStart: false, chargingCable });
+    const cable = () => accessory.getServiceById(api.hap.Service.ContactSensor, 'charging-cable');
+    const contact = () => cable()?.getCharacteristic(api.hap.Characteristic.ContactSensorState).value;
+    return { api, accessory, view, lines, cable, contact };
+  };
+
+  it('is closed while plugged in, open when unplugged, and unchanged on an unknown code', () => {
+    const t = make(true);
+    t.view.stateChanged({ electric: { batteryPercent: 50 } });
+    expect(t.cable()).toBeUndefined();
+    t.view.stateChanged({ electric: { batteryPercent: 50, plugCode: 45, pluggedIn: true } });
+    expect(t.contact()).toBe(0);
+    t.view.stateChanged({ electric: { batteryPercent: 50, plugCode: 12, pluggedIn: false } });
+    expect(t.contact()).toBe(1);
+    t.view.stateChanged({ electric: { batteryPercent: 50, plugCode: 99 } });
+    t.view.stateChanged({ electric: { batteryPercent: 50, plugCode: 99 } });
+    expect(t.contact()).toBe(1);
+    expect(t.lines.filter((l) => l.includes('does not know (99)'))).toHaveLength(1);
+  });
+
+  it('survives a restart with openings off, and is removed when turned off', () => {
+    const t = make(true);
+    t.view.stateChanged({ electric: { plugCode: 40, pluggedIn: true } });
+    const base = { exposeOpenings: false, exposeBattery: true, remoteStart: false };
+    new VehicleAccessory(t.api, log, t.accessory, vehicle, { ...base, chargingCable: true });
+    expect(t.cable()).toBeDefined();
+    new VehicleAccessory(t.api, log, t.accessory, vehicle, { ...base, chargingCable: false });
+    expect(t.cable()).toBeUndefined();
+  });
+
+  it('passes HomeKit Identify to the controller', () => {
+    const t = make(true);
+    const identify = vi.fn(async () => {});
+    t.view.attach({ identify } as unknown as VehicleController);
+    t.accessory._associatedHAPAccessory.emit('identify', true, () => {});
+    expect(identify).toHaveBeenCalledOnce();
   });
 });

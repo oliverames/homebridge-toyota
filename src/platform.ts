@@ -7,7 +7,8 @@ import { ToyotaClient } from './client';
 import { parseConfig, type ToyotaConfig } from './config';
 import { describe, type InterestWakeStore, VehicleController, type WakeStore } from './controller';
 import { type AutoLockStore, isAutoLockState } from './autolock';
-import { type Generation, prepareCapabilities, type VehicleSummary } from './parse';
+import { EventHistory, recordingLogger } from './history';
+import { type Generation, hasRemoteCapability, prepareCapabilities, type VehicleSummary } from './parse';
 import { FAST_POLL_WINDOW_MS, Poller, type PollOutcome } from './poller';
 import { FileStore, isSession, type Session } from './session';
 import { PLATFORM_NAME, PLUGIN_NAME, PLUGIN_VERSION } from './settings';
@@ -55,6 +56,8 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
     if (result.config.debug) {
       this.log = verboseLogger(log);
     }
+    // Outermost, so debug lines shown in the normal log stay out of the history.
+    this.log = recordingLogger(this.log, new EventHistory(join(api.user.storagePath(), 'homebridge-toyota', 'history.log')));
     api.on('didFinishLaunching', () => this.start());
     api.on('shutdown', () => {
       this.poller?.stop();
@@ -252,6 +255,7 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
     const options = {
       exposeOpenings: config.exposeOpenings,
       exposeBattery: config.exposeBattery,
+      chargingCable: config.chargingCable,
       remoteStart: config.remoteStartEnabled,
       hatchLock: capabilities.lockTrunk,
       combineLocks: config.combineLocks,
@@ -276,6 +280,8 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
         evChargingRefreshMs: config.chargingRefreshMinutes * 60_000,
         evWakeStore: this.wakeStore(vehicle.vin, 'ev-wake'),
         doorCheckOnCharge: config.doorCheckOnCharge,
+        hazards: hasRemoteCapability(vehicle.capabilities, 'hazard'),
+        onDue: (at) => this.poller?.wakeBy(at),
         onActivity: () => this.poller?.hurry(Date.now() + FAST_POLL_WINDOW_MS),
         autoLock: config.autoLockMinutes === undefined ? undefined : { afterMs: config.autoLockMinutes * 60_000, store: this.autoLockStore(vehicle.vin) },
       },
@@ -317,6 +323,7 @@ export function describeSettings(config: ToyotaConfig): string {
     config.remoteStartEnabled ? `Remote Start on${config.remoteStartPrepare ? ' with preparation' : ''}` : 'Remote Start off',
     `sensors ${config.exposeOpenings ? 'on' : 'off'}`,
     `battery ${config.exposeBattery ? 'on' : 'off'}`,
+    `charging cable sensor ${config.chargingCable ? 'on' : 'off'}`,
   ];
   if (config.generation) {
     parts.push(`generation forced to ${config.generation}`);

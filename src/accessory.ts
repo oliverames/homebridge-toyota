@@ -2,7 +2,7 @@ import type { API, Characteristic, CharacteristicValue, Logging, PlatformAccesso
 import { PLUGIN_VERSION } from './settings';
 import type { VehicleCommand } from './api';
 import type { ControllerListener, VehicleController, VehicleState } from './controller';
-import { distanceMeters, type RemoteStatus, type VehicleSummary } from './parse';
+import { distanceMeters, type ElectricStatus, type RemoteStatus, type VehicleSummary } from './parse';
 import { redact } from './redact';
 import {
   allLocked,
@@ -23,6 +23,8 @@ export interface AccessoryOptions {
   hatchLock?: boolean;
   /** One lock for the doors and the hatch instead of two. */
   combineLocks?: boolean;
+  /** Contact sensor for the charging cable, once the vehicle reports it. */
+  chargingCable?: boolean;
   name?: string;
   home?: { latitude: number; longitude: number; radiusMeters: number };
   now?: () => number;
@@ -30,6 +32,7 @@ export interface AccessoryOptions {
 
 const REMOTE_START_SUBTYPE = 'remote-start';
 const AT_HOME_SUBTYPE = 'at-home';
+const CABLE_SUBTYPE = 'charging-cable';
 export const JAMMED_MAX_MS = 60 * 60 * 1000;
 
 const FRIENDLY_LABELS: Record<string, string> = { Door: 'Front Doors', 'Rear Door': 'Rear Doors', Window: 'Windows' };
@@ -55,6 +58,8 @@ export class VehicleAccessory implements ControllerListener {
   private openingsLogged = false;
   private readonly openingStates = new Map<string, boolean>();
   private loggedCharging?: boolean;
+  private loggedPluggedIn?: boolean;
+  private readonly loggedPlugCodes = new Set<number>();
   private loggedRunning?: boolean;
   private readonly now: () => number;
   private unavailable = false;
@@ -111,8 +116,17 @@ export class VehicleAccessory implements ControllerListener {
       this.atHome = cachedHome;
     }
     if (!options.exposeOpenings) {
-      this.removeAll(S.ContactSensor.UUID);
+      this.removeAll(S.ContactSensor.UUID, CABLE_SUBTYPE);
     }
+    const cachedCable = accessory.getServiceById(S.ContactSensor, CABLE_SUBTYPE);
+    if (cachedCable && !options.chargingCable) {
+      accessory.removeService(cachedCable);
+    }
+    accessory.on('identify', () => {
+      void this.controller?.identify().catch((error: unknown) => {
+        this.log.error(`Unexpected error identifying the vehicle: ${redact(String(error))}`);
+      });
+    });
     if (!options.exposeBattery) {
       this.removeAll(S.Battery.UUID);
     }
@@ -156,8 +170,8 @@ export class VehicleAccessory implements ControllerListener {
     }
   }
 
-  private removeAll(uuid: string): void {
-    for (const service of this.accessory.services.filter((s) => s.UUID === uuid)) {
+  private removeAll(uuid: string, exceptSubtype?: string): void {
+    for (const service of this.accessory.services.filter((s) => s.UUID === uuid && (!exceptSubtype || s.subtype !== exceptSubtype))) {
       this.accessory.removeService(service);
     }
   }
@@ -276,6 +290,27 @@ export class VehicleAccessory implements ControllerListener {
     }
   }
 
+  private updateCable(electric: ElectricStatus): void {
+    const { Service: S, Characteristic: C } = this;
+    const { pluggedIn, plugCode } = electric;
+    if (pluggedIn === undefined) {
+      if (plugCode !== undefined && !this.loggedPlugCodes.has(plugCode)) {
+        this.loggedPlugCodes.add(plugCode);
+        this.log.info(`The vehicle sent a charging cable code this plugin does not know (${plugCode}); the Charging Cable sensor is unchanged.`);
+      }
+      return;
+    }
+    const service = this.accessory.getServiceById(S.ContactSensor, CABLE_SUBTYPE) ?? this.accessory.addService(S.ContactSensor, 'Charging Cable', CABLE_SUBTYPE);
+    this.name(service, 'Charging Cable');
+    if (this.loggedPluggedIn !== pluggedIn) {
+      this.log.info(`Charging cable reported ${pluggedIn ? 'plugged in' : 'unplugged'} (code ${plugCode}).`);
+    }
+    this.loggedPluggedIn = pluggedIn;
+    service.updateCharacteristic(C.ContactSensorState, pluggedIn ? C.ContactSensorState.CONTACT_DETECTED : C.ContactSensorState.CONTACT_NOT_DETECTED);
+    const tooOld = electric.reportedAtMs !== undefined && this.now() - electric.reportedAtMs > STALE_DISPLAY_MS;
+    service.updateCharacteristic(C.StatusFault, tooOld ? C.StatusFault.GENERAL_FAULT : C.StatusFault.NO_FAULT);
+  }
+
   stateChanged(state: VehicleState): void {
     const { Service: S, Characteristic: C } = this;
     const pending = this.controller?.commandPending === true;
@@ -332,6 +367,10 @@ export class VehicleAccessory implements ControllerListener {
           service.updateCharacteristic(C.StatusFault, tooOld ? C.StatusFault.GENERAL_FAULT : C.StatusFault.NO_FAULT);
         }
       }
+    }
+
+    if (this.options.chargingCable && state.electric) {
+      this.updateCable(state.electric);
     }
 
     if (this.options.exposeBattery && state.electric) {

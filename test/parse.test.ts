@@ -120,8 +120,14 @@ describe('remote status', () => {
 describe('electric status', () => {
   const electric = (v: unknown) => parseElectricStatus(parseEnvelope(JSON.stringify(v)).data);
   it('reads charge percent and infers charging from remaining time for numeric codes', () => {
-    expect(electric(electricCharging)).toEqual({ batteryPercent: 64, charging: true });
+    expect(electric(electricCharging)).toMatchObject({ batteryPercent: 64, charging: true });
     expect(electric(electricIdle)).toEqual({ batteryPercent: 18, charging: false });
+  });
+  it('reads the charging cable from known plug codes only', () => {
+    const plug = (plugStatus?: number) => electric({ payload: { vehicleInfo: { chargeInfo: { chargeRemainingAmount: 50, plugStatus } } } }).pluggedIn;
+    expect(plug(12)).toBe(false);
+    expect([36, 40, 45, 56, 60].map(plug)).toEqual([true, true, true, true, true]);
+    expect([undefined, 0, 7].map(plug)).toEqual([undefined, undefined, undefined]);
   });
   it('understands named connector states', () => {
     const named = (s: string) => electric({ payload: { vehicleInfo: { chargeInfo: { chargeRemainingAmount: 50, connectorStatus: s } } } });

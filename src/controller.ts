@@ -1,5 +1,5 @@
 import { ApiHttpError, ClientKeyRejectedError, UnsupportedError } from './client';
-import { classifyError, type VehicleApi, type VehicleCommand } from './api';
+import { classifyError, type SignalCommand, type VehicleApi, type VehicleCommand } from './api';
 import type { ElectricStatus, Generation, PrepareCapabilities, RemoteStatus } from './parse';
 import type { PollOutcome } from './poller';
 import { allLocked, hatchLocked, lockCommandConfirmed } from './state';
@@ -37,6 +37,10 @@ export interface ControllerOptions {
   interestWakeMs?: number;
   interestWakeStore?: InterestWakeStore;
   onActivity?: () => void;
+  /** Ask for an update at this time, if the next one would come later. */
+  onDue?: (at: number) => void;
+  /** The vehicle has the remote hazard lights command. */
+  hazards?: boolean;
   evChargingRefreshMs?: number;
   evWakeStore?: WakeStore;
   doorCheckOnCharge?: boolean;
@@ -64,6 +68,9 @@ export const DEFAULT_WAKE_WAIT_DELAYS_MS = [20_000, 20_000, 20_000, 30_000, 30_0
 // A door report wanted for a new charging session still waits this long after any other wake.
 export const CHARGE_CHECK_SPACING_MS = 5 * 60 * 1000;
 const EV_SNAPSHOT_FRESH_MS = 5 * 60 * 1000;
+const IDENTIFY_FLASH_MS = 10_000;
+const IDENTIFY_SPACING_MS = 60_000;
+const HAZARDS_OFF_TRIES = 3;
 const PARK_MS = 12 * 60 * 60 * 1000;
 const STATUS_RETRY_MS = 5_000;
 const FORBIDDEN_BEFORE_PARK = 3;
@@ -89,6 +96,9 @@ export class VehicleController {
   private autoLockState?: AutoLockState;
   private readonly startedAt: number;
   private autoLockReason?: string;
+  /** A lock or unlock Toyota shows as done, on a car report older than the command. */
+  private unproven?: { command: 'lock' | 'unlock'; sentAt: number };
+  private identifiedAt?: number;
 
   constructor(
     readonly vin: string,
@@ -131,6 +141,7 @@ export class VehicleController {
       this.emit();
       return worst;
     }
+    this.checkUnproven();
 
     if (this.options.exposeBattery && this.now() >= this.electricParkedUntil) {
       try {
@@ -456,9 +467,12 @@ export class VehicleController {
       this.saveAutoLockState();
       if (decision.action === 'none') {
         if (decision.reason !== this.autoLockReason && status.doorsLocked === false) {
-          this.log.debug(`Auto-lock is not locking yet: ${decision.reason}.`);
+          this.log[decision.warn ? 'warn' : 'debug'](`Auto-lock is not locking yet: ${decision.reason}.`);
         }
         this.autoLockReason = decision.reason;
+        if (decision.dueAt !== undefined) {
+          this.options.onDue?.(decision.dueAt);
+        }
         return;
       }
       this.autoLockReason = undefined;
@@ -469,7 +483,7 @@ export class VehicleController {
         state.evidenceWakes++;
         state.lastEvidenceWake = now;
         this.saveAutoLockState();
-        await this.wake(AUTO_LOCK.wakeIntervalMs, 'Auto-lock needs a recent report');
+        await this.wake(AUTO_LOCK.wakeIntervalMs, decision.reason);
         if (this.superseded(state)) {
           return;
         }
@@ -504,7 +518,7 @@ export class VehicleController {
     const electric = this.state.electric;
     if (electric?.batteryPercent !== undefined) {
       const evAge = electric.reportedAtMs === undefined ? '' : `, EV report ${formatAge(this.now() - electric.reportedAtMs)} old`;
-      parts.push(`EV battery ${Math.round(electric.batteryPercent)}%${electric.charging === true ? ', charging' : electric.charging === false ? ', not charging' : ''}${evAge}`);
+      parts.push(`EV battery ${Math.round(electric.batteryPercent)}%${electric.charging === true ? ', charging' : electric.charging === false ? ', not charging' : ''}${electric.pluggedIn === true ? ', plugged in' : electric.pluggedIn === false ? ', unplugged' : ''}${evAge}`);
     }
     if (this.state.running !== undefined) {
       parts.push(`engine ${this.state.running ? 'running' : 'off'}`);
@@ -532,6 +546,10 @@ export class VehicleController {
       return;
     }
     this.pending = command;
+    const requestedAt = this.now();
+    if (command === 'lock' || command === 'unlock') {
+      this.unproven = undefined;
+    }
     if (command === 'unlock' && this.options.autoLock) {
       this.autoLockState = { ...emptyAutoLockState(), lastUserUnlock: this.now() };
       this.saveAutoLockState();
@@ -553,10 +571,71 @@ export class VehicleController {
           : await this.sendAndConfirm(command, true);
       if (failure) {
         this.listener.commandFailed(command, failure);
+      } else if (command === 'lock' || command === 'unlock') {
+        this.noteUnproven(command, requestedAt);
       }
     } finally {
       this.pending = undefined;
       this.activity();
+    }
+  }
+
+  // Toyota can show a lock as done before the car uploads a report of its own.
+  private noteUnproven(command: 'lock' | 'unlock', sentAt: number): void {
+    const reportedAtMs = this.state.status?.reportedAtMs;
+    if (reportedAtMs !== undefined && reportedAtMs < sentAt) {
+      this.unproven = { command, sentAt };
+      this.log.debug(`Toyota shows the ${command} as done, but the car's last report is older than the request; checking it against the next one.`);
+    }
+  }
+
+  private checkUnproven(): void {
+    const unproven = this.unproven;
+    const status = this.lockView();
+    if (!unproven || this.pending || status?.reportedAtMs === undefined || status.reportedAtMs < unproven.sentAt || status.doorsLocked === null) {
+      return;
+    }
+    this.unproven = undefined;
+    if (status.doorsLocked === (unproven.command === 'lock')) {
+      this.log.info(`The car's own report confirms the ${unproven.command}.`);
+    } else {
+      this.log.warn(`Toyota showed the ${unproven.command} as done, but the car's next report says ${status.doorsLocked ? 'locked' : 'unlocked'}; it did not take effect or was changed since.`);
+    }
+  }
+
+  /** HomeKit's Identify: flash the hazard lights for a few seconds. */
+  async identify(): Promise<void> {
+    if (!this.options.hazards) {
+      this.log.info('HomeKit asked the vehicle to identify itself, but it has no remote hazard lights command.');
+      return;
+    }
+    const now = this.now();
+    if (this.pending || (this.identifiedAt !== undefined && now - this.identifiedAt < IDENTIFY_SPACING_MS)) {
+      this.log.info('HomeKit asked the vehicle to identify itself; not flashing the lights again so soon or during another command.');
+      return;
+    }
+    this.identifiedAt = now;
+    this.log.info('HomeKit asked the vehicle to identify itself; flashing the hazard lights.');
+    // Even a failed request may have reached the car, so always send off.
+    await this.signal('hazardsOn');
+    await this.sleep(IDENTIFY_FLASH_MS);
+    for (let attempt = 1; attempt <= HAZARDS_OFF_TRIES; attempt++) {
+      if (await this.signal('hazardsOff')) {
+        this.log.info('Toyota accepted the request to turn the hazard lights off.');
+        return;
+      }
+      await this.sleep(IDENTIFY_FLASH_MS);
+    }
+    this.log.warn('Toyota did not accept the request to turn the hazard lights off; check the car, or turn them off in the Toyota app.');
+  }
+
+  private async signal(command: SignalCommand): Promise<boolean> {
+    try {
+      await this.api.sendCommand(command, this.vin, this.generation, this.electricLike);
+      return true;
+    } catch (error) {
+      this.log.warn(`${command} failed: ${describe(error)}`);
+      return false;
     }
   }
 

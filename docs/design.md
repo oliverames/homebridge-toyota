@@ -11,6 +11,8 @@ The rule is native-only: no lights, switches or outlets standing in for somethin
 | Door lock state, lock and unlock | `LockMechanism` ("Doors") | Remote status, `door-lock` and `door-unlock` commands | Current state is `SECURED` only when every door that reports a lock token is locked, `UNSECURED` if any is unlocked, and `UNKNOWN` otherwise. A closed door is never read as a locked door (RedLink fixed that bug). |
 | Each door, trunk or hatch, hood, window and moonroof position | One `ContactSensor` per reported opening | Remote status | Closed is `CONTACT_DETECTED`. An opening that reports no position gets no sensor. On by default, `exposeOpenings: false` removes them. |
 | EV high-voltage battery level, low state, charging | `Battery` ("EV Battery") | EV status | Created only when Toyota returns a valid state of charge. `StatusLowBattery` at 20% or below. `ChargingState` is `CHARGING` or `NOT_CHARGING`. |
+| Charging cable | `ContactSensor` ("Charging Cable") | EV status `plugStatus` | Closed is plugged in. The codes are undocumented: 12 (unplugged) and 40 (charging) are confirmed on a 21MM bZ; 36, 45, 56 and 60 (plugged in) follow the ha-toyota-na project. Any other code leaves the sensor unchanged and is logged once. |
+| Identify | HomeKit's Identify routine | `hazard-on`, then `hazard-off` after 10 seconds | Only with the hazard capability, at most once a minute. Turning off is tried three times, because Toyota reports no hazard state to check. |
 | Remote start (optional) | `Switch` ("Remote Start") | `engine-start`/`engine-stop` (including 21MM EVs), or `startClimate`/`stopClimate` on 24MM EVs | Off by default and the only non-native service. State follows engine or climate status. See below. |
 
 ### The one exception: Remote Start
@@ -33,6 +35,8 @@ Limits, as in RedLink: 15 minutes of grace after an unlock from HomeKit, 10 minu
 
 HomeKit has no auto-lock setting the Home app shows (`LockManagement` is not surfaced), so it is configured in the plugin settings. Home app automations ("when I leave, lock Doors") remain the native way to lock on departure.
 
+Toyota sometimes sends a lock report with no door, hatch or hood positions (seen on a 21MM bZ, whose full reports do carry them). A listed door, hatch or hood with no position is not evidence that it is closed, so auto-lock asks for a fresh report within its usual limits, and warns and stays off if the positions never come. When only time is missing (the unlock delay or the HomeKit-unlock grace), an update is scheduled for the moment it ends instead of waiting for the next one.
+
 ### Names, metadata and availability
 
 Every service carries the vehicle's name (Toyota nickname, else the accessory name) in both `Name` and `ConfiguredName`. iOS reads `ConfiguredName` for added services, and Siri matches it. `ConfiguredName` is written only while empty, so a Home app rename survives restarts. The Doors lock is the primary service. `FirmwareRevision` is the plugin version from `package.json`.
@@ -50,6 +54,8 @@ A lock attempt that fails sets `LockCurrentState` to `JAMMED`, which the Home ap
 Room assignment and grouping are HomeKit-side: put the accessory in a room with the vehicle's name and the Home app drops the shared prefix from tile names.
 
 ### Logging
+
+Info, warning and error lines are also appended to `history.log` in the plugin's storage folder (mode 0600, one older file kept, 1 MB each), since Homebridge truncates its own log.
 
 Info level, always on: the startup settings summary (no credentials), the first report's openings, every lock state change with the car's report time, each opening opened or closed, charging started or stopped, the engine or climate turning on or off, every HomeKit request ("HomeKit asked to lock the doors"), each command's acceptance and confirmation time, fresh-report requests and their result, auto-lock attempts, full sign-ins, a sign-in picked up from the settings page, and outage start and recovery.
 
@@ -128,6 +134,8 @@ A HomeKit set handler has only a few seconds, but Toyota commands are asynchrono
 2. Re-read cached status up to six times at 10 second intervals. OneApp reads three times, but a 21MM bZ has taken 40 seconds or more to report a lock, and an unconfirmed lock abandons Remote Start. A transient 500 or 503 on one read moves on to the next read; a 429 or sign-in failure stops reading.
    When Toyota refuses a command with an HTTP error, the reason in the body (`message`, `errors[].message`, `status.messages[]` and similar, as in RedLink's `serverDetail`) is added to the error and logged with tokens, long opaque strings and VINs removed (`src/redact.ts`). A generic body with no reason adds nothing. At debug level the plugin also logs the header names and redacted body of every non-GET request, so a refused command can be compared with RedLink's.
 3. If the report matches, HomeKit settles. If not, or if reads are still failing, the target returns to the reported state and a warning is logged. The lock does not claim to be locked on the strength of an accepted request.
+
+Toyota can show a lock as done before the car uploads its own report. When the confirming report is older than the request, HomeKit still settles, and the next newer report is checked: a match is logged, and a mismatch is logged as a warning and shown like any other report. This costs no extra request.
 
 One command runs at a time. A repeat of the command already running (a second tap, or Siri retrying) is absorbed quietly; a different command is refused and its target returns to the reported state. A rejection carried in an HTTP 200 body (for example `VEHICLE_MOVING`) is surfaced using RedLink's success-code rules: Toyota's success codes are not a closed set, so an unknown code counts as failure only when no accompanying text says it succeeded.
 

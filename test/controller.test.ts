@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { VehicleApi, VehicleCommand } from '../src/api';
+import type { SignalCommand, VehicleApi, VehicleCommand } from '../src/api';
 import { OtpRequiredError } from '../src/auth';
 import { ApiHttpError, ClientKeyRejectedError } from '../src/client';
 import { parseConfig } from '../src/config';
@@ -14,7 +14,7 @@ class FakeApi implements VehicleApi {
   statuses: (RemoteStatus | Error)[] = [locked];
   electric: ElectricStatus | Error = { batteryPercent: 64, charging: false };
   running: (boolean | undefined | Error)[] = [false];
-  sent: VehicleCommand[] = [];
+  sent: (VehicleCommand | SignalCommand)[] = [];
   sendError?: Error;
   statusReads = 0;
   electricReads = 0;
@@ -34,7 +34,7 @@ class FakeApi implements VehicleApi {
     if (next instanceof Error) throw next;
     return next;
   }
-  async sendCommand(command: VehicleCommand): Promise<void> {
+  async sendCommand(command: VehicleCommand | SignalCommand): Promise<void> {
     if (this.sendError) throw this.sendError;
     this.sent.push(command);
   }
@@ -482,6 +482,17 @@ describe('auto-lock through the controller', () => {
     expect(t.api.sent).toEqual([]);
   });
 
+  it('warns once when the car never says whether the doors are closed', async () => {
+    const partial = doors(false, MIN);
+    partial.openings[0]!.open = null;
+    const t = car([partial], {});
+    (t.controller as unknown as { autoLockState: object }).autoLockState = { attempts: 0, evidenceWakes: 3, unlockedSince: NOW - 30 * MIN };
+    await t.controller.poll();
+    await t.controller.poll();
+    expect(t.api.sent).toEqual([]);
+    expect(t.lines).toEqual(['Auto-lock is not locking yet: the car does not say whether these are closed: Door.']);
+  });
+
   it('an unlock from HomeKit holds auto-lock off', async () => {
     const t = car([doors(false, MIN)], { speed: 0, reportedAtMs: NOW });
     await t.controller.command('unlock');
@@ -740,5 +751,68 @@ describe('combined doors and hatch lock', () => {
     const t = car(true, false);
     await t.controller.poll();
     expect(t.state).toEqual({ doors: true, hatch: true });
+  });
+});
+
+describe('a lock Toyota shows before the car reports it', () => {
+  const at = (locked: boolean, reportedAtMs: number): RemoteStatus => ({ openings: [], doorsLocked: locked, reportedAtMs });
+  async function run(next: RemoteStatus, confirming = at(true, 900)) {
+    const api = new FakeApi();
+    api.statuses = [confirming, next, next];
+    const lines: string[] = [];
+    const add = (m: string) => { lines.push(m); };
+    const controller = new VehicleController('VIN', '21MM', api, { remoteStart: false, exposeBattery: false, now: () => 1000, sleep: async () => {} },
+      { stateChanged() {}, commandFailed() {} }, { info: add, warn: add, debug() {} });
+    await controller.command('lock');
+    lines.length = 0;
+    await controller.poll();
+    await controller.poll();
+    return lines;
+  }
+
+  it('is checked once against the next car report', async () => {
+    expect(await run(at(true, 1100))).toEqual(["The car's own report confirms the lock."]);
+    const reverted = await run(at(false, 1100));
+    expect(reverted).toHaveLength(1);
+    expect(reverted[0]).toContain("the car's next report says unlocked");
+  });
+
+  it('waits while the report is still the old one, and is skipped when the car already reported', async () => {
+    expect(await run(at(true, 900))).toEqual([]);
+    expect(await run(at(false, 1200), at(true, 1100))).toEqual([]);
+  });
+});
+
+describe('Identify', () => {
+  function car(hazards: boolean, offFailures = 0) {
+    const api = new FakeApi();
+    const tried: string[] = [];
+    api.sendCommand = async (c) => {
+      tried.push(c);
+      if (c === 'hazardsOff' && offFailures-- > 0) throw new ApiHttpError(503, '');
+    };
+    const clock = { now: 1_000_000 };
+    const controller = new VehicleController('VIN', '21MM', api, { remoteStart: false, exposeBattery: false, hazards, now: () => clock.now, sleep: async () => {} },
+      { stateChanged() {}, commandFailed() {} }, noop);
+    return { controller, tried, clock };
+  }
+
+  it('flashes the hazards once a minute at most, and only with the command', async () => {
+    const t = car(true);
+    await t.controller.identify();
+    await t.controller.identify();
+    expect(t.tried).toEqual(['hazardsOn', 'hazardsOff']);
+    t.clock.now += 60_000;
+    await t.controller.identify();
+    expect(t.tried).toHaveLength(4);
+    const none = car(false);
+    await none.controller.identify();
+    expect(none.tried).toEqual([]);
+  });
+
+  it('retries turning them off', async () => {
+    const t = car(true, 2);
+    await t.controller.identify();
+    expect(t.tried).toEqual(['hazardsOn', 'hazardsOff', 'hazardsOff', 'hazardsOff']);
   });
 });

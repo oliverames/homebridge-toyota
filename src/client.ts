@@ -219,13 +219,17 @@ export type RemoteCommand =
   | 'power-window-close'
   | 'sunroof-close'
   | 'trunk-lock'
-  | 'trunk-unlock';
+  | 'trunk-unlock'
+  | 'hazard-on'
+  | 'hazard-off';
 
 const LEGACY_CODES: Partial<Record<RemoteCommand, [string, number]>> = {
   'door-lock': ['DL', 1],
   'door-unlock': ['DL', 2],
   'engine-start': ['RES', 1],
   'engine-stop': ['RES', 2],
+  'hazard-on': ['HZ', 1],
+  'hazard-off': ['HZ', 2],
 };
 
 export interface ClientLogger {

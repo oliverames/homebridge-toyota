@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.0 - 2026-12-21
+
+- Auto-lock no longer treats a door, hatch or hood with no reported position as closed. It asks the car for a full report first, and logs a warning instead of locking if the car never says.
+- Auto-lock acts when its delay ends instead of at the next regular update, which could be 5 minutes later.
+- A lock or unlock that Toyota shows as done before the car has reported is checked against the car's next report, and a mismatch is logged.
+- New Charging Cable contact sensor, closed while plugged in. `chargingCable: false` removes it.
+- HomeKit's Identify flashes the hazard lights for about 10 seconds, on vehicles with the remote hazard command.
+- The plugin keeps its own event history in `homebridge-toyota/history.log`, since Homebridge truncates its log.
+
 ## 0.6.0 - 2026-12-21
 
 - The doors and hatch are now one lock in HomeKit. It locks and unlocks both, reads unlocked when either one is, and auto-lock covers both. Set `combineLocks: false` to keep a separate Hatch Lock; otherwise that tile is removed, along with any automation that used it.

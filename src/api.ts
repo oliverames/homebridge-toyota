@@ -26,12 +26,15 @@ const PARK_MS = 12 * 60 * 60 * 1000;
 
 export type VehicleCommand = 'lock' | 'unlock' | 'remoteStart' | 'remoteStop' | 'closeWindows' | 'closeMoonroof' | 'lockTrunk' | 'unlockTrunk';
 
+/** Sent and forgotten: Toyota reports no hazard state to confirm. */
+export type SignalCommand = 'hazardsOn' | 'hazardsOff';
+
 export interface VehicleApi {
   listVehicles(): Promise<VehicleSummary[]>;
   readStatus(vin: string, generation: Generation): Promise<RemoteStatus>;
   readElectric(vin: string, generation: Generation): Promise<ElectricStatus>;
   readRunning(vin: string, generation: Generation, electric: boolean): Promise<boolean | undefined>;
-  sendCommand(command: VehicleCommand, vin: string, generation: Generation, electric: boolean): Promise<void>;
+  sendCommand(command: VehicleCommand | SignalCommand, vin: string, generation: Generation, electric: boolean): Promise<void>;
   requestRefresh(vin: string, generation: Generation): Promise<void>;
   requestElectricRefresh(vin: string, generation: Generation): Promise<void>;
   readTelemetry(vin: string, generation: Generation): Promise<Telemetry>;
@@ -110,7 +113,7 @@ export class ToyotaVehicleApi implements VehicleApi {
     await this.client.send((s) => routes.refreshStatus(generation, s, vin), vin, generation);
   }
 
-  async sendCommand(command: VehicleCommand, vin: string, generation: Generation, electric: boolean): Promise<void> {
+  async sendCommand(command: VehicleCommand | SignalCommand, vin: string, generation: Generation, electric: boolean): Promise<void> {
     if (command === 'remoteStart' && usesClimateRoute(generation, electric)) {
       await this.client.send((s) => routes.startClimate(s), vin, generation);
       return;
@@ -128,6 +131,8 @@ export class ToyotaVehicleApi implements VehicleApi {
       closeMoonroof: 'sunroof-close',
       lockTrunk: 'trunk-lock',
       unlockTrunk: 'trunk-unlock',
+      hazardsOn: 'hazard-on',
+      hazardsOff: 'hazard-off',
     }[command] as RemoteCommand;
     if (generation === '24MM') {
       await this.client.sendGraphQLCommand(remote, vin);
