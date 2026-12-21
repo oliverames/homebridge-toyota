@@ -71,6 +71,12 @@
         "minimum": 0,
         "maximum": 1440
       },
+      "doorCheckOnCharge": {
+        "title": "Check the doors when charging starts",
+        "description": "Off by default. When on, the plugin asks the car for one fresh door report when a charging session starts, so a car left unlocked at plug-in shows up (and auto-lock can act) within minutes. Needs EV battery on. Each request wakes the car.",
+        "type": "boolean",
+        "default": false
+      },
       "wakeOnHomeAppOpen": {
         "title": "Fresh report when you open the car in the Home app",
         "description": "Off by default. When on, and the Home app shows the car with its last report 15 minutes old or more, the plugin asks the car for a fresh one. Each request wakes the car, which draws on the 12 V battery and counts against Toyota's rate limits; at most eight a day from this.",
@@ -113,6 +119,12 @@
           "longitude": { "title": "Longitude", "type": "number", "minimum": -180, "maximum": 180 },
           "radiusMeters": { "title": "Radius (metres)", "type": "number", "default": 150, "minimum": 50, "maximum": 5000 }
         }
+      },
+      "combineLocks": {
+        "title": "One lock for the doors and hatch",
+        "description": "On by default. HomeKit shows a single lock that locks and unlocks the doors and the hatch together, and reads unlocked when either one is. Turn off for a separate Hatch Lock. Only matters when the vehicle has a remote hatch lock.",
+        "type": "boolean",
+        "default": true
       },
       "exposeOpenings": {
         "title": "Door, window, trunk and hood contact sensors",
@@ -173,14 +185,14 @@
     {
       "type": "fieldset",
       "title": "Features",
-      "items": ["exposeOpenings", "exposeBattery", "remoteStart.enabled", "remoteStart.prepare", "autoLock.enabled", "autoLock.afterMinutes", "home.latitude", "home.longitude", "home.radiusMeters"]
+      "items": ["combineLocks", "exposeOpenings", "exposeBattery", "remoteStart.enabled", "remoteStart.prepare", "autoLock.enabled", "autoLock.afterMinutes", "home.latitude", "home.longitude", "home.radiusMeters"]
     },
     {
       "type": "fieldset",
       "title": "Advanced",
       "expandable": true,
       "expanded": false,
-      "items": ["vin", "generation", "pollIntervalMinutes", "wakeOnHomeAppOpen", "chargingRefreshMinutes", "staleReportHours", "graphqlApiKey", "appVersion", "debug"]
+      "items": ["vin", "generation", "pollIntervalMinutes", "wakeOnHomeAppOpen", "chargingRefreshMinutes", "doorCheckOnCharge", "staleReportHours", "graphqlApiKey", "appVersion", "debug"]
     }
   ]
 }

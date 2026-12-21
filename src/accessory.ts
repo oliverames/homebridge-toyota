@@ -5,8 +5,10 @@ import type { ControllerListener, VehicleController, VehicleState } from './cont
 import { distanceMeters, type RemoteStatus, type VehicleSummary } from './parse';
 import { redact } from './redact';
 import {
+  allLocked,
   batteryState,
   contactState,
+  hatchLocked,
   LOCK_SECURED,
   LOCK_UNKNOWN,
   LOCK_UNSECURED,
@@ -19,6 +21,8 @@ export interface AccessoryOptions {
   exposeBattery: boolean;
   remoteStart: boolean;
   hatchLock?: boolean;
+  /** One lock for the doors and the hatch instead of two. */
+  combineLocks?: boolean;
   name?: string;
   home?: { latitude: number; longitude: number; radiusMeters: number };
   now?: () => number;
@@ -95,7 +99,7 @@ export class VehicleAccessory implements ControllerListener {
 
     this.configureRemoteStart();
     const cachedHatch = accessory.getServiceById(S.LockMechanism, HATCH_LOCK_SUBTYPE);
-    if (cachedHatch && options.hatchLock) {
+    if (cachedHatch && options.hatchLock && !options.combineLocks) {
       this.configureHatch(cachedHatch);
     } else if (cachedHatch) {
       accessory.removeService(cachedHatch);
@@ -259,7 +263,7 @@ export class VehicleAccessory implements ControllerListener {
     const { Service: S, Characteristic: C } = this;
     const locked = tooOld ? null : hatchLocked(status);
     if (!this.hatch) {
-      if (!this.options.hatchLock || hatchLocked(status) === null) {
+      if (!this.options.hatchLock || this.options.combineLocks || hatchLocked(status) === null) {
         return;
       }
       this.configureHatch(this.accessory.addService(S.LockMechanism, 'Hatch', HATCH_LOCK_SUBTYPE));
@@ -283,14 +287,16 @@ export class VehicleAccessory implements ControllerListener {
         this.log.info(describeOpenings(status));
       }
       const tooOld = status.reportedAtMs !== undefined && this.now() - status.reportedAtMs > STALE_DISPLAY_MS;
-      const doorsLocked = tooOld ? null : status.doorsLocked;
+      const doorsLocked = tooOld ? null : this.options.combineLocks && this.options.hatchLock ? allLocked(status) : status.doorsLocked;
       const previous = this.reportedLock;
       this.reportedLock = lockCurrentState(doorsLocked);
       if (this.reportedLock !== previous) {
         this.log.info(
           tooOld
             ? `Showing the doors as unknown: the vehicle's last report (${status.reportedAt ?? 'no time'}) is too old to trust.`
-            : describeLockReport(status),
+            : doorsLocked === false && status.doorsLocked !== false
+              ? `Hatch reported unlocked (${status.reportedAt ? `Toyota report from ${status.reportedAt}` : 'Toyota gave no report time'}).`
+              : describeLockReport(status),
         );
       }
       if (this.jammedAt !== undefined && (doorsLocked === true || this.now() - this.jammedAt > JAMMED_MAX_MS)) {
@@ -372,14 +378,6 @@ const REQUEST_WORDS: Record<VehicleCommand, string> = {
 
 function asLocked(state: number): boolean | null {
   return state === LOCK_SECURED ? true : state === LOCK_UNSECURED ? false : null;
-}
-
-export function hatchLocked(status: RemoteStatus): boolean | null {
-  const values = status.openings.filter((o) => o.kind === 'trunk' && o.locked !== null).map((o) => o.locked);
-  if (values.length === 0) {
-    return null;
-  }
-  return values.every((v) => v === true);
 }
 
 export function describeOpenings(status: RemoteStatus): string {

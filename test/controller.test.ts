@@ -3,7 +3,7 @@ import type { VehicleApi, VehicleCommand } from '../src/api';
 import { OtpRequiredError } from '../src/auth';
 import { ApiHttpError, ClientKeyRejectedError } from '../src/client';
 import { parseConfig } from '../src/config';
-import { type ControllerListener, VehicleController, type VehicleState } from '../src/controller';
+import { DEFAULT_WAKE_WAIT_DELAYS_MS, type ControllerListener, VehicleController, type VehicleState } from '../src/controller';
 import type { ElectricStatus, RemoteStatus, Telemetry } from '../src/parse';
 
 const locked: RemoteStatus = { openings: [], doorsLocked: true };
@@ -161,13 +161,13 @@ describe('lock command', () => {
     expect(controller.commandPending).toBe(false);
   });
 
-  it('polls six times over a minute, then tells HomeKit to fall back to the reported state', async () => {
+  it('polls six times over a minute, asks for a fresh report, then tells HomeKit to fall back to the reported state', async () => {
     const api = new FakeApi();
     api.statuses = [locked];
     const { controller, events, sleeps } = setup(api);
     await controller.command('unlock');
-    expect(sleeps).toEqual(Array(6).fill(10_000));
-    expect(api.statusReads).toBe(6);
+    expect(sleeps).toEqual([...Array(6).fill(10_000), ...DEFAULT_WAKE_WAIT_DELAYS_MS]);
+    expect(api.statusReads).toBe(6 + 5);
     expect(events).toEqual(['failed:unlock:not confirmed by the vehicle yet']);
     expect(controller.state.status?.doorsLocked).toBe(true);
   });
@@ -596,5 +596,149 @@ describe('EV charge level while charging', () => {
     c2.noteInterest();
     await new Promise((r) => setImmediate(r));
     expect(api2.refreshes).toBe(0);
+  });
+});
+
+describe('confirming a command the car has not reported', () => {
+  it('asks for a fresh report before calling a lock failed', async () => {
+    const api = new FakeApi();
+    api.statuses = [unlocked, unlocked, unlocked, unlocked, unlocked, unlocked, locked];
+    const { controller, events } = setup(api);
+    await controller.command('lock');
+    expect(api.refreshes).toBe(1);
+    expect(events).toEqual([]);
+    expect(controller.state.status).toBe(locked);
+  });
+
+  it('still fails when the fresh report says unlocked, or the request is refused', async () => {
+    for (const refused of [false, true]) {
+      const api = new FakeApi();
+      api.statuses = [unlocked];
+      if (refused) api.refreshError = new ApiHttpError(429, '');
+      const { controller, events } = setup(api);
+      await controller.command('lock');
+      expect(api.refreshes).toBe(1);
+      expect(events).toEqual(['failed:lock:not confirmed by the vehicle yet']);
+      expect(controller.commandPending).toBe(false);
+    }
+  });
+});
+
+describe('a rate-limited EV refresh', () => {
+  it('neither backs off polling nor holds up auto-lock', async () => {
+    const NOW = Date.parse('2026-12-21T12:00:00Z');
+    const api = new FakeApi();
+    api.electric = { batteryPercent: 85, charging: true, reportedAtMs: NOW - 57 * 60_000 };
+    api.evRefreshError = new ApiHttpError(429, '');
+    let now = NOW - 11 * 60_000;
+    api.statuses = [{ ...unlocked, reportedAtMs: now }];
+    const controller = new VehicleController('VIN', '21MM', api,
+      { remoteStart: true, exposeBattery: true, evChargingRefreshMs: 30 * 60_000, autoLock: { afterMs: 10 * 60_000 }, verifyDelaysMs: [0], wakeWaitDelaysMs: [0], now: () => now, sleep: async () => {} },
+      { stateChanged() {}, commandFailed() {} }, noop);
+    await controller.poll();
+    now = NOW;
+    api.statuses = [{ ...unlocked, reportedAtMs: NOW }];
+    expect(await controller.poll()).toBe('ok');
+    expect(api.evRefreshes).toBeGreaterThan(0);
+    expect(api.sent).toEqual(['lock']);
+  });
+});
+
+describe('door check when charging starts', () => {
+  const NOW = Date.parse('2026-12-21T05:50:00Z');
+  function plug(doorCheckOnCharge: boolean) {
+    const api = new FakeApi();
+    const clock = { now: NOW };
+    api.statuses = [{ ...locked, reportedAtMs: NOW - 5 * 60_000 }];
+    api.electric = { batteryPercent: 19, charging: false, reportedAtMs: NOW - 5 * 60_000 };
+    let wokeAt: number | undefined;
+    const controller = new VehicleController('VIN', '21MM', api,
+      { remoteStart: false, exposeBattery: true, doorCheckOnCharge, wakeStore: { load: () => wokeAt, save: (t) => { wokeAt = t; } }, wakeWaitDelaysMs: [0], now: () => clock.now, sleep: async () => {} },
+      { stateChanged() {}, commandFailed() {} }, noop);
+    const start = () => { api.electric = { batteryPercent: 19, charging: true, reportedAtMs: clock.now }; };
+    return { api, controller, clock, start, setWoke: (t: number) => { wokeAt = t; } };
+  }
+
+  it('asks once per session, and only when turned on', async () => {
+    for (const on of [true, false]) {
+      const t = plug(on);
+      await t.controller.poll();
+      t.start();
+      await t.controller.poll();
+      t.clock.now += 10 * 60_000;
+      await t.controller.poll();
+      expect(t.api.refreshes).toBe(on ? 1 : 0);
+    }
+  });
+
+  it('waits out a recent wake instead of dropping the check', async () => {
+    const t = plug(true);
+    t.setWoke(NOW - 2 * 60_000);
+    await t.controller.poll();
+    t.start();
+    await t.controller.poll();
+    expect(t.api.refreshes).toBe(0);
+    t.clock.now += 4 * 60_000;
+    await t.controller.poll();
+    expect(t.api.refreshes).toBe(1);
+  });
+
+  it('does not count charging already under way at startup', async () => {
+    const t = plug(true);
+    t.start();
+    await t.controller.poll();
+    expect(t.api.refreshes).toBe(0);
+  });
+});
+
+describe('combined doors and hatch lock', () => {
+  function car(doors: boolean, hatch: boolean | null, hatchFollows = false) {
+    const api = new FakeApi();
+    const state = { doors, hatch };
+    api.readStatus = async () => ({
+      doorsLocked: state.doors, reportedAtMs: 1_000_000_000,
+      openings: [{ key: 'trunk:hatch', kind: 'trunk', label: 'Hatch', open: false, locked: state.hatch }],
+    });
+    api.sendCommand = async (c) => {
+      api.sent.push(c);
+      if (c === 'lock' || c === 'unlock') {
+        state.doors = c === 'lock';
+        if (hatchFollows) state.hatch = c === 'lock';
+      } else {
+        state.hatch = c === 'lockTrunk';
+      }
+    };
+    const events: string[] = [];
+    const controller = new VehicleController('VIN', '21MM', api,
+      { remoteStart: true, exposeBattery: false, combineLocks: true, autoLock: { afterMs: 0 }, verifyDelaysMs: [0], wakeWaitDelaysMs: [0], now: () => 1_000_000_000, sleep: async () => {} },
+      { stateChanged() {}, commandFailed: (c, r) => events.push(`${c}:${r}`) }, noop);
+    return { api, controller, state, events };
+  }
+
+  it('moves both, skipping the hatch command when the hatch followed or has no lock value', async () => {
+    const both = car(true, true);
+    await both.controller.command('unlock');
+    await both.controller.command('lock');
+    expect(both.api.sent).toEqual(['unlock', 'unlockTrunk', 'lock', 'lockTrunk']);
+    expect(both.controller.commandPending).toBe(false);
+    for (const t of [car(true, true, true), car(true, null)]) {
+      await t.controller.command('unlock');
+      expect(t.api.sent).toEqual(['unlock']);
+    }
+  });
+
+  it('reports a hatch that did not lock', async () => {
+    const t = car(false, false);
+    const send = t.api.sendCommand;
+    t.api.sendCommand = async (c) => { if (c === 'lockTrunk') throw new ApiHttpError(500, ''); return send(c); };
+    await t.controller.command('lock');
+    expect(t.events).toHaveLength(1);
+    expect(t.events[0]).toMatch(/^lock:hatch: /);
+  });
+
+  it('auto-lock acts on an unlocked hatch', async () => {
+    const t = car(true, false);
+    await t.controller.poll();
+    expect(t.state).toEqual({ doors: true, hatch: true });
   });
 });

@@ -22,6 +22,8 @@ describe('parseConfig', () => {
   it('vehicle wake is opt-in and off by default, with a minimum interval when set', () => {
     // Off by default: no stale-report wake and no Home app wake until opted in.
     expect(parseConfig(base).config?.staleReportHours).toBe(0);
+    expect(parseConfig(base).config).toMatchObject({ doorCheckOnCharge: false, combineLocks: true });
+    expect(parseConfig({ ...base, doorCheckOnCharge: true, combineLocks: false }).config).toMatchObject({ doorCheckOnCharge: true, combineLocks: false });
     expect(parseConfig(base).config?.wakeOnHomeAppOpen).toBe(false);
     // Opting in below the minimum is clamped to the minimum (protects the 12 V battery and rate limits).
     const r = parseConfig({ ...base, staleReportHours: 1 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { VehicleApi, VehicleCommand } from '../src/api';
 import { ApiHttpError } from '../src/client';
-import { type ControllerListener, VehicleController } from '../src/controller';
+import { DEFAULT_WAKE_WAIT_DELAYS_MS, type ControllerListener, VehicleController } from '../src/controller';
 import type { ElectricStatus, Opening, OpeningKind, PrepareCapabilities, RemoteStatus } from '../src/parse';
 
 const all: PrepareCapabilities = { closeWindows: true, closeMoonroof: true, lockTrunk: true };
@@ -167,14 +167,14 @@ describe('Remote Start preparation', () => {
     expect(failures[0]).toContain('Key detected inside the vehicle');
   });
 
-  it('aborts when a step is accepted but does not take effect within the minute of confirmation reads', async () => {
+  it('aborts when a step is accepted but does not take effect within the confirmation reads or a fresh report', async () => {
     const car = new FakeCar({ ...parked, windowOpen: true });
     car.ignore.add('closeWindows');
     const { controller, failures, sleeps } = setup(car);
     await controller.command('remoteStart');
     expect(car.sent).toEqual(['closeWindows']);
-    expect(sleeps).toEqual(Array(6).fill(10_000));
-    expect(car.statusReads).toBe(1 + 6);
+    expect(sleeps).toEqual([...Array(6).fill(10_000), ...DEFAULT_WAKE_WAIT_DELAYS_MS]);
+    expect(car.statusReads).toBe(1 + 6 + 5);
     expect(failures[0]).toContain('could not close the windows first (not confirmed by the vehicle yet)');
   });
 

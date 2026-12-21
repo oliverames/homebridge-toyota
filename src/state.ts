@@ -1,4 +1,4 @@
-import type { ElectricStatus } from './parse';
+import type { ElectricStatus, RemoteStatus } from './parse';
 
 export const LOCK_UNSECURED = 0;
 export const LOCK_SECURED = 1;
@@ -11,6 +11,19 @@ export const NOT_CHARGING = 0;
 export const CHARGING = 1;
 
 export const LOW_BATTERY_PERCENT = 20;
+
+export function hatchLocked(status: RemoteStatus): boolean | null {
+  const values = status.openings.filter((o) => o.kind === 'trunk' && o.locked !== null).map((o) => o.locked);
+  if (values.length === 0) {
+    return null;
+  }
+  return values.every((v) => v === true);
+}
+
+/** Doors and hatch as one lock: unlocked when either is; a hatch with no lock value leaves it to the doors. */
+export function allLocked(status: RemoteStatus): boolean | null {
+  return hatchLocked(status) === false ? false : status.doorsLocked;
+}
 
 export function lockCurrentState(doorsLocked: boolean | null | undefined): number {
   if (doorsLocked === true) {

@@ -36,7 +36,7 @@ function build(opts: { remoteStart?: boolean; exposeOpenings?: boolean; exposeBa
     requestRefresh: async () => {}, requestElectricRefresh: async () => {},
     readTelemetry: async () => ({}),
   };
-  const controller = new VehicleController('V', '21MM', fake, { remoteStart: !!opts.remoteStart, exposeBattery: true, prepare: opts.prepare ? { closeWindows: true, closeMoonroof: true, lockTrunk: true } : undefined, verifyDelaysMs: [0], sleep: async () => {} }, view, log);
+  const controller = new VehicleController('V', '21MM', fake, { remoteStart: !!opts.remoteStart, exposeBattery: true, prepare: opts.prepare ? { closeWindows: true, closeMoonroof: true, lockTrunk: true } : undefined, verifyDelaysMs: [0], wakeWaitDelaysMs: [0], sleep: async () => {} }, view, log);
   view.attach(controller);
   return { api, accessory, view, sent, setReads: (r: RemoteStatus[]) => { reads = r; } };
 }
@@ -112,7 +112,7 @@ describe('VehicleAccessory with real HAP services', () => {
     const { api, accessory, setReads } = build();
     const { Service: S, Characteristic: C } = api.hap;
     const lock = accessory.getService(S.LockMechanism)!;
-    setReads([status(true)]);
+    setReads([status(true), status(true)]);
     const target = lock.getCharacteristic(C.LockTargetState);
     target.handleSetRequest(C.LockTargetState.UNSECURED);
     await vi.waitFor(() => expect(target.value).toBe(C.LockTargetState.SECURED));
@@ -181,6 +181,26 @@ describe('freshness and the hatch lock', () => {
     expect(hatch()!.getCharacteristic(api.hap.Characteristic.LockCurrentState).value).toBe(3);
   });
 
+  it('combineLocks shows one lock, unlocked when the hatch is, and removes a cached Hatch lock', () => {
+    const api = new HomebridgeAPI() as unknown as API;
+    const { LockMechanism } = api.hap.Service;
+    const accessory = new api.platformAccessory('Test', api.hap.uuid.generate('combined'));
+    accessory.addService(LockMechanism, 'Doors');
+    accessory.addService(LockMechanism, 'Hatch', 'hatch-lock');
+    const view = new VehicleAccessory(api, log, accessory, vehicle, { exposeOpenings: false, exposeBattery: false, remoteStart: false, hatchLock: true, combineLocks: true, now: () => NOW });
+    const state = () => {
+      const locks = accessory.services.filter((x) => x.UUID === LockMechanism.UUID);
+      expect(locks).toHaveLength(1);
+      return locks[0]!.getCharacteristic(api.hap.Characteristic.LockCurrentState).value;
+    };
+    view.stateChanged({ status: withHatch(false) });
+    expect(state()).toBe(0);
+    view.stateChanged({ status: withHatch(true) });
+    expect(state()).toBe(1);
+    view.stateChanged({ status: withHatch(null) });
+    expect(state()).toBe(1);
+  });
+
   it('the Hatch lock sends trunk-lock and trunk-unlock', async () => {
     const { api, view, hatch } = make(true);
     const sent: VehicleCommand[] = [];
@@ -188,7 +208,7 @@ describe('freshness and the hatch lock', () => {
       listVehicles: async () => [], readElectric: async () => ({}), readRunning: async () => false, requestRefresh: async () => {}, requestElectricRefresh: async () => {}, readTelemetry: async () => ({}),
       readStatus: async () => withHatch(sent.at(-1) === 'unlockTrunk' ? false : true),
       sendCommand: async (c) => { sent.push(c); },
-    }, { remoteStart: false, exposeBattery: false, verifyDelaysMs: [0], sleep: async () => {} }, view, log);
+    }, { remoteStart: false, exposeBattery: false, verifyDelaysMs: [0], wakeWaitDelaysMs: [0], sleep: async () => {} }, view, log);
     view.attach(controller);
     view.stateChanged({ status: withHatch(true) });
     const target = hatch()!.getCharacteristic(api.hap.Characteristic.LockTargetState);

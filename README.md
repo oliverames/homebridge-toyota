@@ -55,7 +55,7 @@ Requires Homebridge `^1.8.0 || ^2.0.0`, Node `^22 || ^24`, and a Toyota North Am
 Install the latest release where Homebridge runs:
 
 ```sh
-npm install -g https://github.com/oliverames/homebridge-toyota/releases/download/v0.5.3/homebridge-toyota-0.5.3.tgz
+npm install -g https://github.com/oliverames/homebridge-toyota/releases/download/v0.6.0/homebridge-toyota-0.6.0.tgz
 ```
 
 Then add the platform in the Homebridge UI, or in `config.json`:
@@ -78,7 +78,7 @@ Open the plugin's settings page, click **Sign in / Send code**, enter the code T
 
 | Toyota data | HomeKit service | Notes |
 | --- | --- | --- |
-| Door locks | Lock Mechanism "Doors" | Real lock state. Lock and unlock send the remote command and confirm from the vehicle's next report. |
+| Door and hatch locks | Lock Mechanism "Doors" | Real lock state for both, or doors only with `combineLocks: false`. Lock and unlock send the remote command and confirm from the vehicle's next report. |
 | Doors, trunk or hatch, hood, windows, moonroof | One Contact Sensor each | Only for openings the vehicle reports a position for. |
 | EV charge level | Battery "EV Battery" | Includes low battery and charging. Fuel level is never exposed. |
 | Remote Start (opt-in) | Switch "Remote Start" | Off by default. Prepares the vehicle first; see below. |
@@ -112,8 +112,10 @@ Set `remoteStart.prepare` to `false` to start immediately instead. Toyota allows
 | `debug` | No | `false` | Show the plugin's detailed log lines (every request with status and timing, token refreshes, a summary after each update) in the normal log, marked `[debug]`. |
 | `autoLock.enabled` | No | `false` | Lock the doors when they have been reported unlocked for `autoLock.afterMinutes` (default 10) with the car parked, closed and idle. See the design notes for its limits. |
 | `chargingRefreshMinutes` | No | `30` | While charging, ask the car for a fresh charge level this often. Minimum 15; `0` turns it off. |
+| `doorCheckOnCharge` | No | `false` | Opt-in. When charging starts, ask the car for one fresh door report, so a car left unlocked at plug-in shows up within minutes. Needs `exposeBattery`. |
 | `wakeOnHomeAppOpen` | No | `false` | Opt-in. When the Home app shows the car and its report is 15+ minutes old, ask the car for a fresh one. At most eight a day. Each request wakes the car (12 V battery, rate limits). |
 | `staleReportHours` | No | `0` | Opt-in. Once Toyota's report from the car is this many hours old, ask the car for a fresh one, at most once per this interval. Each request wakes the car (12 V battery, rate limits). Minimum 3 when set; `0` (default) turns it off. |
+| `combineLocks` | No | `true` | One lock for the doors and the hatch: it locks and unlocks both, and reads unlocked when either is. `false` shows a separate Hatch Lock. |
 | `exposeOpenings` | No | `true` | Contact sensors for doors, windows, trunk, hood and moonroof. |
 | `exposeBattery` | No | `true` | Battery service when a charge level is reported. |
 | `remoteStart.enabled` | No | `false` | Adds the Remote Start switch. |
@@ -132,7 +134,7 @@ Toyota may email a one-time code the first time you sign in. The settings page h
 
 ## Behavior and limits
 
-- **Data is Toyota's cached report.** Between the car's own uploads, lock state can be hours old on a parked car. Waking the car for a fresh report is opt-in (`staleReportHours`, minimum 3, or `wakeOnHomeAppOpen`): each request wakes the car, at a cost to the 12 V battery and Toyota's rate limits. Two other paths wake the car outside those opt-ins: `chargingRefreshMinutes` (on by default at 30 minutes while charging; `0` turns off all EV refresh wakes) and auto-lock evidence wakes when `autoLock.enabled` is on (at most 3 per unlock, 15 minutes apart). The plugin logs each lock change with the time the car sent it, so a stale-looking tile reads as old data, not a parsing error.
+- **Data is Toyota's cached report.** Between the car's own uploads, lock state can be hours old on a parked car. Waking the car for a fresh report is opt-in (`staleReportHours`, minimum 3, `wakeOnHomeAppOpen`, or `doorCheckOnCharge`): each request wakes the car, at a cost to the 12 V battery and Toyota's rate limits. Three other paths wake the car outside those opt-ins: a lock, unlock, window or hatch command the car has not reported after a minute gets one fresh-report request; `chargingRefreshMinutes` (on by default at 30 minutes while charging; `0` turns off all EV refresh wakes) and auto-lock evidence wakes when `autoLock.enabled` is on (at most 3 per unlock, 15 minutes apart). The plugin logs each lock change with the time the car sent it, so a stale-looking tile reads as old data, not a parsing error.
 - **Failures back off.** Polling backs off up to an hour, and an HTTP 429 waits at least 15 minutes. Wrong credentials or a pending code pause polling until you sign in again.
 - **Refusals are explained.** When Toyota rejects a command, the log shows Toyota's own reason with tokens and VINs removed.
 - **Not supported:** fuel level, tire pressure, trips, climate settings, hazards, horn and charging control. [docs/design.md](docs/design.md) explains each decision.

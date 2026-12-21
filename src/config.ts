@@ -26,10 +26,14 @@ export interface ToyotaConfig {
   staleReportHours: number;
   /** While charging, ask for a fresh EV snapshot this often. 0 = never. */
   chargingRefreshMinutes: number;
+  /** When charging starts, ask for one fresh door report. Opt-in, off by default. */
+  doorCheckOnCharge: boolean;
   /** Opening the vehicle in the Home app asks for a fresh report when the last one is 15+ minutes old. Opt-in, off by default; each request wakes the car. */
   wakeOnHomeAppOpen: boolean;
   /** Minutes the doors must be reported unlocked, with the car parked and closed, before auto-lock locks them. Undefined: off. */
   autoLockMinutes?: number;
+  /** One HomeKit lock for the doors and the hatch. On unless `combineLocks` is false. */
+  combineLocks: boolean;
   exposeOpenings: boolean;
   exposeBattery: boolean;
   remoteStartEnabled: boolean;
@@ -176,7 +180,9 @@ export function parseConfig(raw: Record<string, unknown>): ConfigResult {
       staleReportHours,
       wakeOnHomeAppOpen: raw['wakeOnHomeAppOpen'] === true,
       chargingRefreshMinutes,
+      doorCheckOnCharge: raw['doorCheckOnCharge'] === true,
       autoLockMinutes,
+      combineLocks: raw['combineLocks'] !== false,
       exposeOpenings: raw['exposeOpenings'] !== false,
       exposeBattery: raw['exposeBattery'] !== false,
       remoteStartEnabled,

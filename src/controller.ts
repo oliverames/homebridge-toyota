@@ -2,7 +2,7 @@ import { ApiHttpError, ClientKeyRejectedError, UnsupportedError } from './client
 import { classifyError, type VehicleApi, type VehicleCommand } from './api';
 import type { ElectricStatus, Generation, PrepareCapabilities, RemoteStatus } from './parse';
 import type { PollOutcome } from './poller';
-import { lockCommandConfirmed } from './state';
+import { allLocked, hatchLocked, lockCommandConfirmed } from './state';
 import { AUTO_LOCK, type AutoLockState, type AutoLockStore, decideAutoLock, emptyAutoLockState } from './autolock';
 import { redact } from './redact';
 
@@ -27,6 +27,8 @@ export interface ControllerOptions {
   remoteStart: boolean;
   exposeBattery: boolean;
   prepare?: PrepareCapabilities;
+  /** lock, unlock and auto-lock also cover the hatch. Only for a vehicle with the remote hatch command. */
+  combineLocks?: boolean;
   verifyDelaysMs?: number[];
   electricHint?: boolean;
   staleReportMs?: number;
@@ -37,6 +39,7 @@ export interface ControllerOptions {
   onActivity?: () => void;
   evChargingRefreshMs?: number;
   evWakeStore?: WakeStore;
+  doorCheckOnCharge?: boolean;
   autoLock?: { afterMs: number; store?: AutoLockStore };
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -58,6 +61,9 @@ export const MAX_INTEREST_WAKES_PER_DAY = 8;
 export const INTEREST_IGNORED_AFTER_START_MS = 2 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const DEFAULT_WAKE_WAIT_DELAYS_MS = [20_000, 20_000, 20_000, 30_000, 30_000];
+// A door report wanted for a new charging session still waits this long after any other wake.
+export const CHARGE_CHECK_SPACING_MS = 5 * 60 * 1000;
+const EV_SNAPSHOT_FRESH_MS = 5 * 60 * 1000;
 const PARK_MS = 12 * 60 * 60 * 1000;
 const STATUS_RETRY_MS = 5_000;
 const FORBIDDEN_BEFORE_PARK = 3;
@@ -78,6 +84,7 @@ export class VehicleController {
   private lastEvWake?: number;
   private telemetryParkedUntil = 0;
   private evRefreshUnsupported = false;
+  private chargeCheckDue = false;
   private interestWakes?: number[];
   private autoLockState?: AutoLockState;
   private readonly startedAt: number;
@@ -107,6 +114,7 @@ export class VehicleController {
 
   async poll(): Promise<PollOutcome> {
     let worst: PollOutcome = 'ok';
+    this.lastError = undefined;
     const note = (error: unknown, what: string): void => {
       const outcome = classifyError(error);
       if (severity[outcome] > severity[worst]) {
@@ -126,8 +134,14 @@ export class VehicleController {
 
     if (this.options.exposeBattery && this.now() >= this.electricParkedUntil) {
       try {
+        const wasCharging = this.state.electric?.charging;
         this.state.electric = await this.api.readElectric(this.vin, this.generation);
         this.electricRefusals = 0;
+        if (this.state.electric.charging !== true) {
+          this.chargeCheckDue = false;
+        } else if (wasCharging === false) {
+          this.chargeCheckDue = this.options.doorCheckOnCharge === true;
+        }
       } catch (error) {
         const refusal = endpointRefusal(error);
         if (refusal === 'permanent' || (refusal === 'forbidden' && ++this.electricRefusals >= FORBIDDEN_BEFORE_PARK)) {
@@ -158,9 +172,10 @@ export class VehicleController {
       worst = await this.refreshIfStale();
     }
     if (worst === 'ok') {
-      worst = await this.refreshElectricIfStale();
+      worst = await this.checkDoorsAfterPlugIn();
     }
     if (worst === 'ok') {
+      await this.refreshElectricIfStale();
       await this.autoLockStep(true);
     }
     this.log.debug(`Poll ${worst}: ${this.summary()}.`);
@@ -175,6 +190,25 @@ export class VehicleController {
       return 'ok';
     }
     return this.wake(staleMs);
+  }
+
+  private async checkDoorsAfterPlugIn(): Promise<PollOutcome> {
+    const status = this.state.status;
+    if (!this.chargeCheckDue || this.refreshUnsupported || this.pending || this.waking || !status) {
+      return 'ok';
+    }
+    const chargeSeenAtMs = this.state.electric?.reportedAtMs;
+    if (status.reportedAtMs !== undefined && chargeSeenAtMs !== undefined && status.reportedAtMs >= chargeSeenAtMs) {
+      this.chargeCheckDue = false;
+      return 'ok';
+    }
+    this.lastWake ??= this.options.wakeStore?.load();
+    const sinceWake = this.lastWake === undefined ? undefined : this.now() - this.lastWake;
+    if (sinceWake !== undefined && sinceWake >= 0 && sinceWake < CHARGE_CHECK_SPACING_MS) {
+      return 'ok';
+    }
+    this.chargeCheckDue = false;
+    return this.wake(CHARGE_CHECK_SPACING_MS, 'Charging started');
   }
 
   noteInterest(): void {
@@ -223,16 +257,20 @@ export class VehicleController {
     }
   }
 
-  private async wakeOnce(retryMs: number, reason?: string): Promise<PollOutcome> {
-    const now = this.now();
-    const reportedAtMs = this.state.status?.reportedAtMs;
-    // Recorded before sending, so a failure or a crash still waits a full interval.
+  // Called before sending, so a failure or a crash still waits a full interval.
+  private recordWake(now: number): void {
     this.lastWake = now;
     try {
       this.options.wakeStore?.save(now);
     } catch (error) {
       this.log.debug(`Could not save the wake time: ${describe(error)}`);
     }
+  }
+
+  private async wakeOnce(retryMs: number, reason?: string): Promise<PollOutcome> {
+    const now = this.now();
+    const reportedAtMs = this.state.status?.reportedAtMs;
+    this.recordWake(now);
     const age = reportedAtMs === undefined ? 'has no report time' : `is ${formatAge(now - reportedAtMs)} old`;
     const retry = formatAge(retryMs);
     this.log.info(`${reason ? `${reason}: the` : 'The'} vehicle's last report ${age}; asking it for a fresh one.`);
@@ -245,11 +283,14 @@ export class VehicleController {
         return 'ok';
       }
       this.log.warn(`Toyota refused the request for a fresh report: ${describe(error)} Trying again in ${retry} at the earliest.`);
+      this.lastError = `fresh report request: ${describe(error)}`;
       const outcome = classifyError(error);
       return outcome === 'rateLimited' ? outcome : 'ok';
     }
     this.activity();
-    if ((this.options.evChargingRefreshMs ?? 0) > 0 && this.options.exposeBattery && this.electricLike && !this.evRefreshUnsupported && this.now() >= this.electricParkedUntil) {
+    const evReportedAtMs = this.state.electric?.reportedAtMs;
+    const evFresh = evReportedAtMs !== undefined && now - evReportedAtMs < EV_SNAPSHOT_FRESH_MS;
+    if (!evFresh && (this.options.evChargingRefreshMs ?? 0) > 0 && this.options.exposeBattery && this.electricLike && !this.evRefreshUnsupported && this.now() >= this.electricParkedUntil) {
       await this.sendElectricRefresh('alongside the door report');
     }
     for (const delay of this.options.wakeWaitDelaysMs ?? DEFAULT_WAKE_WAIT_DELAYS_MS) {
@@ -275,30 +316,29 @@ export class VehicleController {
     return 'ok';
   }
 
-  private async refreshElectricIfStale(): Promise<PollOutcome> {
+  private async refreshElectricIfStale(): Promise<void> {
     const intervalMs = this.options.evChargingRefreshMs ?? 0;
     const electric = this.state.electric;
     if (intervalMs <= 0 || !this.options.exposeBattery || this.evRefreshUnsupported || this.pending || this.waking || electric?.charging !== true) {
-      return 'ok';
+      return;
     }
     if (this.now() < this.electricParkedUntil) {
-      return 'ok';
+      return;
     }
     const now = this.now();
     if (electric.reportedAtMs !== undefined && now - electric.reportedAtMs < intervalMs) {
-      return 'ok';
+      return;
     }
     this.lastEvWake ??= this.options.evWakeStore?.load();
     if (this.lastEvWake !== undefined && now - this.lastEvWake >= 0 && now - this.lastEvWake < intervalMs) {
-      return 'ok';
+      return;
     }
     const age = electric.reportedAtMs === undefined ? 'has no report time' : `is ${formatAge(now - electric.reportedAtMs)} old`;
     this.log.info(`Charging, and the EV battery report (${electric.batteryPercent ?? '?'}%) ${age}; asking the vehicle for a fresh one.`);
     this.waking = true;
     try {
-      const outcome = await this.sendElectricRefresh();
-      if (outcome !== 'ok') {
-        return outcome;
+      if (!(await this.sendElectricRefresh())) {
+        return;
       }
       this.activity();
       const before = electric.reportedAtMs;
@@ -318,17 +358,19 @@ export class VehicleController {
           this.state.electric = fresh;
           this.emit();
           this.log.info(`The vehicle sent a fresh EV report: ${fresh.batteryPercent ?? '?'}%${fresh.charging === true ? ', charging' : fresh.charging === false ? ', not charging' : ''} (${fresh.reportedAt}).`);
-          return 'ok';
+          return;
         }
       }
       this.log.info(`No fresh EV report yet; a later update will show it if it arrives. Next request in ${formatAge(intervalMs)} at the earliest.`);
-      return 'ok';
+      return;
     } finally {
       this.waking = false;
     }
   }
 
-  private async sendElectricRefresh(context?: string): Promise<PollOutcome> {
+  // A refusal, even a 429, is about this one endpoint: status reads keep working,
+  // so it must not back the poller off or hold up auto-lock.
+  private async sendElectricRefresh(context?: string): Promise<boolean> {
     const now = this.now();
     this.lastEvWake = now;
     try {
@@ -339,16 +381,15 @@ export class VehicleController {
     try {
       await this.api.requestElectricRefresh(this.vin, this.generation);
       this.log.debug(`EV refresh accepted${context ? ` ${context}` : ''}.`);
-      return 'ok';
+      return true;
     } catch (error) {
       if (error instanceof UnsupportedError || endpointRefusal(error) === 'permanent') {
         this.evRefreshUnsupported = true;
         this.log.info(`This vehicle does not accept EV refresh requests (${describe(error)}); the charge level will be as fresh as the vehicle's own uploads.`);
-        return 'ok';
+        return false;
       }
       this.log.warn(`Toyota refused the EV refresh${context ? ` ${context}` : ''}: ${describe(error)}`);
-      const outcome = classifyError(error);
-      return outcome === 'rateLimited' && !context ? outcome : 'ok';
+      return false;
     }
   }
 
@@ -367,13 +408,18 @@ export class VehicleController {
     }
   }
 
+  private lockView(): RemoteStatus | undefined {
+    const status = this.state.status;
+    return status && this.options.combineLocks ? { ...status, doorsLocked: allLocked(status) } : status;
+  }
+
   private superseded(state: AutoLockState): boolean {
     return this.pending !== undefined || this.autoLockState !== state;
   }
 
   private async autoLockStep(mayWake: boolean): Promise<void> {
     const config = this.options.autoLock;
-    const status = this.state.status;
+    const status = this.lockView();
     if (!config || !status || this.pending || this.waking) {
       return;
     }
@@ -406,7 +452,7 @@ export class VehicleController {
         }
       }
       const now = this.now();
-      const decision = decideAutoLock(state, { status: this.state.status ?? status, telemetry, running, now, afterMs: config.afterMs });
+      const decision = decideAutoLock(state, { status: this.lockView() ?? status, telemetry, running, now, afterMs: config.afterMs });
       this.saveAutoLockState();
       if (decision.action === 'none') {
         if (decision.reason !== this.autoLockReason && status.doorsLocked === false) {
@@ -501,7 +547,10 @@ export class VehicleController {
           return;
         }
       }
-      const failure = await this.sendAndConfirm(command, true);
+      const failure =
+        this.options.combineLocks && (command === 'lock' || command === 'unlock')
+          ? await this.lockOrUnlockAll(command)
+          : await this.sendAndConfirm(command, true);
       if (failure) {
         this.listener.commandFailed(command, failure);
       }
@@ -509,6 +558,19 @@ export class VehicleController {
       this.pending = undefined;
       this.activity();
     }
+  }
+
+  private async lockOrUnlockAll(command: 'lock' | 'unlock'): Promise<string | undefined> {
+    let failure = await this.sendAndConfirm(command, false);
+    // Some vehicles move the hatch with the doors, so only send its command when the report still differs.
+    const hatch = this.state.status ? hatchLocked(this.state.status) : null;
+    if (!failure && hatch !== null && hatch !== (command === 'lock')) {
+      failure = await this.sendAndConfirm(command === 'lock' ? 'lockTrunk' : 'unlockTrunk', false);
+      failure &&= `hatch: ${failure}`;
+    }
+    this.pending = undefined;
+    this.emit();
+    return failure;
   }
 
   private async sendAndConfirm(command: VehicleCommand, last: boolean): Promise<string | undefined> {
@@ -557,9 +619,49 @@ export class VehicleController {
       settle();
       return describe(readError);
     }
+    if (readsStatus(command) && (await this.confirmFromFreshReport(command))) {
+      settle();
+      this.log.info(`${command} confirmed by a fresh report after ${Math.round((this.now() - sentAt) / 1000)} s.`);
+      return undefined;
+    }
     this.log.warn(`${command} was accepted but the vehicle has not reported the change yet; showing its last report.`);
     settle();
     return 'not confirmed by the vehicle yet';
+  }
+
+  // The car often acts on a command without uploading a new report, so ask for
+  // one before calling the command failed.
+  private async confirmFromFreshReport(command: VehicleCommand): Promise<boolean> {
+    if (this.refreshUnsupported) {
+      return false;
+    }
+    if (!this.waking) {
+      this.recordWake(this.now());
+      this.log.info(`The vehicle has not reported the ${command} yet; asking it for a fresh report.`);
+      try {
+        await this.api.requestRefresh(this.vin, this.generation);
+      } catch (error) {
+        this.refreshUnsupported = error instanceof UnsupportedError;
+        this.log.warn(`Could not ask for a fresh report to confirm ${command}: ${describe(error)}`);
+        return false;
+      }
+    }
+    for (const delay of this.options.wakeWaitDelaysMs ?? DEFAULT_WAKE_WAIT_DELAYS_MS) {
+      await this.sleep(delay);
+      try {
+        this.state.status = await this.api.readStatus(this.vin, this.generation);
+      } catch (error) {
+        if (classifyError(error) !== 'failed') {
+          return false;
+        }
+        this.log.debug(`Read while waiting for a fresh report failed; trying again: ${describe(error)}`);
+        continue;
+      }
+      if (this.confirmed(command)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private async prepareForStart(capabilities: PrepareCapabilities): Promise<string | undefined> {

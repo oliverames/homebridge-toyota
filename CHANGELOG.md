@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0 - 2026-12-21
+
+- The doors and hatch are now one lock in HomeKit. It locks and unlocks both, reads unlocked when either one is, and auto-lock covers both. Set `combineLocks: false` to keep a separate Hatch Lock; otherwise that tile is removed, along with any automation that used it.
+- A lock the car has not reported within a minute no longer shows as Jammed straight away. The plugin asks the car for a fresh report and waits about two more minutes for it first. This also applies to unlock, window and hatch commands.
+- A refused EV charge refresh, including a rate limit (HTTP 429), no longer pauses status updates or skips auto-lock. The next refresh waits its usual interval.
+- The "Toyota update failed" message no longer repeats an older, unrelated error.
+- New opt-in `doorCheckOnCharge`: when charging starts, ask the car for one fresh door report, so a car left unlocked at plug-in shows up within minutes.
+- A door wake no longer refreshes an EV snapshot that is under 5 minutes old, which saves requests against Toyota's rate limit.
+
 ## 0.5.3 - 2026-12-11
 
 - Log redaction now covers keyed `vin`, `latitude`, `longitude`, `lat`, `lng`, `otp` and `passcode` values as well as lowercase VINs, while avoiding over-redaction of ordinary words, partial key names, and closing delimiters in JSON or log lines.
