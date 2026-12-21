@@ -39,6 +39,8 @@ export const MATTER_UNLOCKED = 2;
 const STALE_MS = 12 * 60 * 60 * 1000; // matches STALE_DISPLAY_MS in accessory.ts
 /** Matter has no attribute-change callback for autoRelockTime, so a change from a controller is found by reading it back. */
 export const SETTING_CHECK_MS = 3000;
+/** How long a Matter command waits for the car before it is answered; confirming can take a minute. */
+export const ANSWER_WITHIN_MS = 8000;
 
 export function matterLockState(state: VehicleState, combine: boolean, nowMs: number): number | null {
   const status = state.status;
@@ -82,7 +84,18 @@ export class MatterDoorLock implements ControllerListener {
       if (!this.controller) {
         throw new Error('the vehicle is not set up yet');
       }
-      await this.controller.command(command);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const waited = new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), ANSWER_WITHIN_MS)));
+      try {
+        const failure = await Promise.race([this.controller.command(command), waited]);
+        if (failure) {
+          throw new Error(failure);
+        }
+      } finally {
+        clearTimeout(timer);
+        // Homebridge marks the command done as soon as this returns; show what the car reports instead.
+        setTimeout(() => this.publish(), 250);
+      }
     };
     return {
       UUID: this.uuid,
@@ -94,7 +107,7 @@ export class MatterDoorLock implements ControllerListener {
       firmwareRevision: this.info.firmware,
       context: {},
       clusters: {
-        doorLock: { lockState: null, lockType: 0, actuatorEnabled: true, operatingMode: 0, autoRelockTime: this.knownSeconds },
+        doorLock: { lockState: this.lastState ?? null, lockType: 0, actuatorEnabled: true, operatingMode: 0, autoRelockTime: this.knownSeconds },
       },
       handlers: { doorLock: { lockDoor: send('lock'), unlockDoor: send('unlock') } },
     };
@@ -109,7 +122,7 @@ export class MatterDoorLock implements ControllerListener {
     this.timer = undefined;
   }
 
-  /** Applies an auto-relock time written by a Matter controller, and shows one changed elsewhere. */
+  /** Applies an auto-relock time written by a Matter controller, shows one changed elsewhere, and corrects a lock state that drifted. */
   async syncSetting(): Promise<void> {
     const controller = this.controller;
     if (!controller) {
@@ -126,6 +139,9 @@ export class MatterDoorLock implements ControllerListener {
       if (shown !== target) {
         await this.matter.updateAccessoryState(this.uuid, 'doorLock', { autoRelockTime: target });
       }
+      if (this.lastState !== undefined && state && state['lockState'] !== this.lastState) {
+        this.publish();
+      }
     } catch (error) {
       this.log.debug(`Matter auto-relock check failed: ${String(error)}`);
     }
@@ -137,17 +153,18 @@ export class MatterDoorLock implements ControllerListener {
       return;
     }
     this.lastState = lockState;
-    this.matter.updateAccessoryState(this.uuid, 'doorLock', { lockState }).catch((error: unknown) => {
+    this.publish();
+  }
+
+  /** Shows the state the car last reported. */
+  private publish(): void {
+    this.matter.updateAccessoryState(this.uuid, 'doorLock', { lockState: this.lastState ?? null }).catch((error: unknown) => {
       this.log.debug(`Matter lock state update failed: ${String(error)}`);
     });
   }
 
-  commandFailed(command: VehicleCommand): void {
-    if (command === 'lock' || command === 'unlock') {
-      // Matter set the state when the command was accepted; put back what the car last reported.
-      const lockState = this.lastState ?? null;
-      this.matter.updateAccessoryState(this.uuid, 'doorLock', { lockState }).catch(() => undefined);
-    }
+  commandFailed(): void {
+    // The command handler answers the controller with the failure itself.
   }
 }
 

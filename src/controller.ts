@@ -567,16 +567,17 @@ export class VehicleController {
     }
   }
 
-  async command(command: VehicleCommand): Promise<void> {
+  /** Resolves with the reason when the command failed or was refused. */
+  async command(command: VehicleCommand): Promise<string | undefined> {
     this.log.debug(`Command ${command} requested.`);
     if (this.pending === command) {
       this.log.debug(`Ignoring a repeated ${command}: it is already in progress.`);
-      return;
+      return undefined;
     }
     if (this.pending) {
       this.log.warn(`Ignoring ${command}: ${this.pending} is still in progress.`);
       this.listener.commandFailed(command, 'another command is in progress');
-      return;
+      return 'another command is in progress';
     }
     this.pending = command;
     const requestedAt = this.now();
@@ -595,7 +596,7 @@ export class VehicleController {
           this.pending = undefined;
           this.emit();
           this.listener.commandFailed(command, blocked);
-          return;
+          return blocked;
         }
       }
       const failure =
@@ -607,6 +608,7 @@ export class VehicleController {
       } else if (command === 'lock' || command === 'unlock') {
         this.noteUnproven(command, requestedAt);
       }
+      return failure;
     } finally {
       this.pending = undefined;
       this.activity();

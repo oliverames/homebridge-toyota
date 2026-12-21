@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { MATTER_LOCKED, MATTER_UNLOCKED, MatterDoorLock, type MatterApi } from '../src/matterlock';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ANSWER_WITHIN_MS, MATTER_LOCKED, MATTER_UNLOCKED, MatterDoorLock, type MatterApi } from '../src/matterlock';
 
 function setup(initialSeconds = 600) {
   const attrs: Record<string, unknown> = {};
@@ -13,7 +13,7 @@ function setup(initialSeconds = 600) {
   };
   let seconds = initialSeconds;
   const controller = {
-    command: vi.fn(async () => undefined),
+    command: vi.fn(async (): Promise<string | undefined> => undefined),
     autoLockSeconds: () => seconds,
     setAutoLockSeconds: vi.fn((s: number) => (seconds = s <= 0 ? 0 : Math.round(s / 60) * 60)),
   };
@@ -24,7 +24,45 @@ function setup(initialSeconds = 600) {
   return { lock, attrs, controller, set: (s: number) => (seconds = s) };
 }
 
+const unlocked = { status: { doorsLocked: false, reportedAtMs: 999_000, openings: [] } } as never;
+
+/** Homebridge's own behavior: the state is set once the handler returns without an error. */
+async function homebridgeLocks(t: ReturnType<typeof setup>): Promise<void> {
+  await t.lock.accessory().handlers['doorLock']!['lockDoor']!();
+  t.attrs['lockState'] = MATTER_LOCKED;
+}
+
 describe('Matter door lock', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('fails the command and never shows Locked when the car did not lock', async () => {
+    const t = setup();
+    t.lock.stateChanged(unlocked);
+    t.controller.command.mockResolvedValue('Toyota refused it');
+    await expect(homebridgeLocks(t)).rejects.toThrow('Toyota refused it');
+    expect(t.attrs['lockState']).toBe(MATTER_UNLOCKED);
+  });
+
+  it('answers a slow command in time, then shows the reported state until the car confirms', async () => {
+    vi.useFakeTimers();
+    const t = setup();
+    t.lock.stateChanged(unlocked);
+    t.controller.command.mockReturnValue(new Promise(() => undefined));
+    const done = homebridgeLocks(t);
+    await vi.advanceTimersByTimeAsync(ANSWER_WITHIN_MS);
+    await done;
+    await vi.advanceTimersByTimeAsync(300);
+    expect(t.attrs['lockState']).toBe(MATTER_UNLOCKED);
+  });
+
+  it('corrects a lock state that drifted from the last report', async () => {
+    const t = setup();
+    t.lock.stateChanged(unlocked);
+    t.attrs['lockState'] = MATTER_LOCKED;
+    await t.lock.syncSetting();
+    expect(t.attrs['lockState']).toBe(MATTER_UNLOCKED);
+  });
+
   it('applies an auto-relock time written by a controller, rounded to whole minutes', async () => {
     const { lock, attrs, controller } = setup();
     attrs['autoRelockTime'] = 100;

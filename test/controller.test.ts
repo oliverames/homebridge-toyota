@@ -463,7 +463,7 @@ describe('auto-lock through the controller', () => {
   it('an unlock from HomeKit during the telemetry read stops the attempt and keeps its grace', async () => {
     const t = car([doors(false, MIN)], { speed: 0, reportedAtMs: NOW });
     (t.controller as unknown as { autoLockState: object }).autoLockState = { attempts: 0, evidenceWakes: 0, unlockedSince: NOW - 30 * MIN };
-    let unlocking: Promise<void> | undefined;
+    let unlocking: Promise<unknown> | undefined;
     t.api.readTelemetry = async () => {
       unlocking = t.controller.command('unlock');
       return { speed: 0, reportedAtMs: NOW };

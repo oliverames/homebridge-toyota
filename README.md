@@ -89,7 +89,7 @@ Run the plugin in its own [child bridge](https://github.com/homebridge/homebridg
 
 ### Matter lock (experimental, Homebridge 2)
 
-On Homebridge 2 with Matter turned on for the plugin's child bridge, the doors are also published as a Matter door lock. Apple Home shows an Auto-Lock setting for Matter locks, but not for HomeKit bridge locks, so this is how to change auto-lock from the Home app.
+On Homebridge 2 with Matter turned on for the plugin's child bridge, the doors are also published as a Matter door lock. The Home app shows no auto-lock setting for the HomeKit lock. It has been reported to show one for some Matter locks; whether it does for this one is not confirmed yet.
 
 To turn it on, add a Matter block to the child bridge and restart Homebridge:
 

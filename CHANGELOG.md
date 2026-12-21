@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1 - 2026-12-21
+
+- Fixed: the Matter lock could show Locked after a lock command that failed. A failed command now reports as failed, and the lock always returns to what the car last reported.
+
 ## 0.8.0 - 2026-12-21
 
 - Experimental Matter lock: on Homebridge 2 with Matter turned on for the plugin's child bridge, the doors are also a Matter door lock. Its auto-relock time is the plugin's auto-lock setting, so the Home app's Auto-Lock setting changes it, and it stays in sync with Homebridge.
