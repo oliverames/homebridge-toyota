@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.2 - 2026-12-21
+
+- A change to auto-lock in HomeKit is also written to the plugin's Homebridge settings, so the two stay the same. Nothing else in `config.json` changes.
+
 ## 0.7.1 - 2026-12-21
 
 - The car's lock carries HomeKit's own auto-lock timeout. Apps that show it can change the auto-lock delay or turn auto-lock off without a Homebridge restart. A change made there lasts until the Homebridge auto-lock setting itself is changed, and it starts the unlocked count again.

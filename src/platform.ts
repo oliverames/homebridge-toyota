@@ -7,6 +7,7 @@ import { ToyotaClient } from './client';
 import { parseConfig, type ToyotaConfig } from './config';
 import { type ControllerOptions, describe, type InterestWakeStore, VehicleController, type WakeStore } from './controller';
 import { type AutoLockStore, isAutoLockState } from './autolock';
+import { saveAutoLockToConfig } from './configfile';
 import { EventHistory, recordingLogger } from './history';
 import { type Generation, hasRemoteCapability, prepareCapabilities, type VehicleSummary } from './parse';
 import { FAST_POLL_WINDOW_MS, Poller, type PollOutcome } from './poller';
@@ -49,6 +50,8 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
   private readonly controllers: VehicleController[] = [];
   private readonly views: VehicleAccessory[] = [];
   private readonly config?: ToyotaConfig;
+  /** Tells this platform's block apart in config.json when there are several. */
+  private readonly configName?: string;
   private poller?: Poller;
   private discovered = false;
   private degraded = false;
@@ -63,6 +66,7 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
     private readonly api: API,
   ) {
     const result = parseConfig(rawConfig as Record<string, unknown>);
+    this.configName = typeof rawConfig.name === 'string' ? rawConfig.name : undefined;
     result.warnings.forEach((w) => this.log.warn(w));
     if (!result.config) {
       result.errors.forEach((e) => this.log.error(e));
@@ -196,15 +200,26 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
     const file = new FileStore(join(this.api.user.storagePath(), 'homebridge-toyota', `autolock-setting-${vin}.json`), isAutoLockSetting);
     const saved = file.load();
     const minutes = effectiveAutoLockMinutes(saved, configured);
-    if (minutes !== configured) {
-      {
-        this.log.info(`${mask(vin)}: ${minutes === undefined ? 'auto-lock is off' : `auto-lock after ${minutes} min`}, as set in HomeKit.`);
-      }
+    if (saved && (saved.minutes ?? undefined) === configured) {
+      // The Homebridge settings have caught up with the HomeKit change.
+      file.clear();
+    } else if (minutes !== configured) {
+      this.log.info(`${mask(vin)}: ${minutes === undefined ? 'auto-lock is off' : `auto-lock after ${minutes} min`}, as set in HomeKit; Homebridge loads the matching setting at its next restart.`);
     }
     return {
       afterMs: minutes === undefined ? undefined : minutes * 60_000,
       store: this.autoLockStore(vin),
-      onSetting: (m) => file.save({ minutes: m ?? null, configMinutes: configured ?? null }),
+      onSetting: (m) => {
+        // Kept until Homebridge restarts, because a restart of this bridge alone still gets the old settings.
+        file.save({ minutes: m ?? null, configMinutes: configured ?? null });
+        try {
+          if (saveAutoLockToConfig(this.api.user.configPath(), PLATFORM_NAME, this.configName, m)) {
+            this.log.info('Updated auto-lock in the Homebridge settings to match.');
+          }
+        } catch (error) {
+          this.log.warn(`Could not update auto-lock in the Homebridge settings (${describe(error)}); the HomeKit setting still applies.`);
+        }
+      },
     };
   }
 
