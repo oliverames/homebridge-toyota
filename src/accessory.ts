@@ -101,6 +101,7 @@ export class VehicleAccessory implements ControllerListener {
         this.setLockTarget(value);
       });
     this.lock.updateCharacteristic(C.LockCurrentState, this.reportedLock);
+    this.configureLockManagement();
 
     this.configureRemoteStart();
     const cachedHatch = accessory.getServiceById(S.LockMechanism, HATCH_LOCK_SUBTYPE);
@@ -173,6 +174,32 @@ export class VehicleAccessory implements ControllerListener {
   private removeAll(uuid: string, exceptSubtype?: string): void {
     for (const service of this.accessory.services.filter((s) => s.UUID === uuid && (!exceptSubtype || s.subtype !== exceptSubtype))) {
       this.accessory.removeService(service);
+    }
+  }
+
+  // HomeKit's own auto-lock timeout, in seconds; 0 is off.
+  private configureLockManagement(): void {
+    const { Service: S, Characteristic: C } = this;
+    const service = this.accessory.getService(S.LockManagement) ?? this.accessory.addService(S.LockManagement, 'Auto-Lock');
+    service.getCharacteristic(C.Version).updateValue('1.0');
+    // Required by HomeKit; the car has no lock settings to change through it.
+    service.getCharacteristic(C.LockControlPoint).onSet(() => undefined);
+    if (!service.testCharacteristic(C.LockManagementAutoSecurityTimeout)) {
+      service.addOptionalCharacteristic(C.LockManagementAutoSecurityTimeout);
+    }
+    service
+      .getCharacteristic(C.LockManagementAutoSecurityTimeout)
+      .setProps({ minValue: 0, maxValue: 24 * 60 * 60 })
+      .onGet(() => this.controller?.autoLockSeconds() ?? 0)
+      .onSet((value) => {
+        this.ensureAvailable();
+        const applied = this.controller?.setAutoLockSeconds(Number(value));
+        if (applied !== undefined && applied !== Number(value)) {
+          setImmediate(() => service.updateCharacteristic(C.LockManagementAutoSecurityTimeout, applied));
+        }
+      });
+    if (!this.lock.linkedServices.includes(service)) {
+      this.lock.addLinkedService(service);
     }
   }
 

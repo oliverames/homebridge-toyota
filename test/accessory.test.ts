@@ -316,3 +316,24 @@ describe('charging cable and Identify', () => {
     expect(identify).toHaveBeenCalledOnce();
   });
 });
+
+describe('HomeKit auto-lock timeout', () => {
+  it('reads and writes the controller, linked to the lock, and corrects a rounded value', async () => {
+    const api = new HomebridgeAPI() as unknown as API;
+    const accessory = new api.platformAccessory('Test', api.hap.uuid.generate('autolock'));
+    const view = new VehicleAccessory(api, log, accessory, vehicle, { exposeOpenings: false, exposeBattery: false, remoteStart: false });
+    let seconds = 600;
+    view.attach({ autoLockSeconds: () => seconds, setAutoLockSeconds: (s: number) => (seconds = Math.round(s / 60) * 60) } as unknown as VehicleController);
+    const service = accessory.getService(api.hap.Service.LockManagement)!;
+    const timeout = service.getCharacteristic(api.hap.Characteristic.LockManagementAutoSecurityTimeout);
+    expect(await timeout.handleGetRequest()).toBe(600);
+    await timeout.handleSetRequest(170);
+    await new Promise((r) => setImmediate(r));
+    expect(seconds).toBe(180);
+    expect(timeout.value).toBe(180);
+    const doors = accessory.services.find((s) => s.UUID === api.hap.Service.LockMechanism.UUID)!;
+    expect(doors.linkedServices).toContain(service);
+    new VehicleAccessory(api, log, accessory, vehicle, { exposeOpenings: false, exposeBattery: false, remoteStart: false });
+    expect(accessory.services.filter((s) => s.UUID === api.hap.Service.LockManagement.UUID)).toHaveLength(1);
+  });
+});

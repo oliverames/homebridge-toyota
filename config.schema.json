@@ -103,6 +103,7 @@
           },
           "afterMinutes": {
             "title": "Minutes unlocked before auto-lock",
+            "description": "HomeKit apps that show a lock's auto-lock timeout can change this, or turn auto-lock off, without a restart. Changing it here replaces a value set there.",
             "type": "number",
             "default": 10,
             "minimum": 1,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { HomebridgeAPI } from 'homebridge/lib/api';
 import type { API, Logging, PlatformConfig } from 'homebridge';
-import { ToyotaPlatform } from '../src/platform';
+import { effectiveAutoLockMinutes, isAutoLockSetting, ToyotaPlatform } from '../src/platform';
 
 const log = { info() {}, warn() {}, error() {}, debug() {}, log() {}, success() {} } as unknown as Logging;
 
@@ -15,5 +15,17 @@ describe('cached accessories before Toyota answers', () => {
     platform.configureAccessory(accessory);
     await expect(lock.getCharacteristic(api.hap.Characteristic.LockTargetState).handleSetRequest(0)).rejects.toBeDefined();
     await expect(remote.getCharacteristic(api.hap.Characteristic.On).handleSetRequest(true)).rejects.toBeDefined();
+  });
+});
+
+describe('auto-lock setting saved from HomeKit', () => {
+  it('applies only while the Homebridge setting is unchanged', () => {
+    expect(effectiveAutoLockMinutes(undefined, 10)).toBe(10);
+    expect(effectiveAutoLockMinutes({ minutes: 3, configMinutes: 10 }, 10)).toBe(3);
+    expect(effectiveAutoLockMinutes({ minutes: null, configMinutes: 10 }, 10)).toBeUndefined();
+    expect(effectiveAutoLockMinutes({ minutes: 3, configMinutes: null }, undefined)).toBe(3);
+    expect(effectiveAutoLockMinutes({ minutes: 3, configMinutes: 10 }, 20)).toBe(20);
+    expect(effectiveAutoLockMinutes({ minutes: 3, configMinutes: 10 }, undefined)).toBeUndefined();
+    expect([{ minutes: 0, configMinutes: 10 }, { minutes: 3 }, null].map(isAutoLockSetting)).toEqual([false, false, false]);
   });
 });

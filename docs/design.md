@@ -33,9 +33,11 @@ Ported from RedLink's `ToyotaAutoLock` (`src/autolock.ts`). Toyota exposes no ke
 
 Limits, as in RedLink: 15 minutes of grace after an unlock from HomeKit, 10 minutes between attempts, 3 attempts per unlocked episode, and the count resets when the car is next seen locked or 6 hours after the last attempt. Two additions for an unattended plugin: the doors must have been reported unlocked for `autoLock.afterMinutes` (default 10, counted from the report time), and fresh-report requests made for auto-lock are capped at 3 per episode, at least 15 minutes apart, so a car left unlocked overnight is not woken every 15 minutes. State is saved per vehicle (`autolock-<VIN>.json`). Telemetry is read only while the doors are reported unlocked. The lock itself goes through the normal command path and is confirmed from status. If RedLink's own auto-lock is also on, both may try; locking is idempotent, but each counts against Toyota's limits.
 
-HomeKit has no auto-lock setting the Home app shows (`LockManagement` is not surfaced), so it is configured in the plugin settings. Home app automations ("when I leave, lock Doors") remain the native way to lock on departure.
+Home app automations ("when I leave, lock Doors") remain the native way to lock on departure.
 
 Toyota sometimes sends a lock report with no door, hatch or hood positions (seen on a 21MM bZ, whose full reports do carry them). A listed door, hatch or hood with no position is not evidence that it is closed, so auto-lock asks for a fresh report within its usual limits, and warns and stays off if the positions never come. When only time is missing (the unlock delay or the HomeKit-unlock grace), an update is scheduled for the moment it ends instead of waiting for the next one.
+
+The lock also has HomeKit's Lock Management service with its auto-lock timeout, in seconds, linked to the lock. 0 turns auto-lock off; any other value is rounded to whole minutes between 1 minute and 24 hours. The value is saved in `autolock-setting-<vin>.json` with the Homebridge setting it replaced, and it is ignored once that setting changes, so the Homebridge setting always wins after it is edited. A change starts the unlocked count again and keeps the grace after a HomeKit unlock. The service's control point is required by HomeKit and ignored.
 
 ### Names, metadata and availability
 

@@ -5,7 +5,7 @@ import { classifyError, ToyotaVehicleApi } from './api';
 import { type ChallengeStore, type PendingChallenge, ToyotaAuth } from './auth';
 import { ToyotaClient } from './client';
 import { parseConfig, type ToyotaConfig } from './config';
-import { describe, type InterestWakeStore, VehicleController, type WakeStore } from './controller';
+import { type ControllerOptions, describe, type InterestWakeStore, VehicleController, type WakeStore } from './controller';
 import { type AutoLockStore, isAutoLockState } from './autolock';
 import { EventHistory, recordingLogger } from './history';
 import { type Generation, hasRemoteCapability, prepareCapabilities, type VehicleSummary } from './parse';
@@ -26,6 +26,23 @@ const SESSION_WATCH_MS = 30_000;
 const mask = (vin: string): string => `…${vin.slice(-4)}`;
 
 const INTEREST_WAKE_MS = 15 * 60 * 1000;
+
+export interface AutoLockSetting {
+  minutes: number | null;
+  configMinutes: number | null;
+}
+
+const minutesOrNull = (v: unknown): boolean => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 1 && v <= 24 * 60);
+
+/** A HomeKit change counts only while the Homebridge setting is still what it was when the change was made. */
+export function effectiveAutoLockMinutes(saved: AutoLockSetting | undefined, configured: number | undefined): number | undefined {
+  return saved && saved.configMinutes === (configured ?? null) ? (saved.minutes ?? undefined) : configured;
+}
+
+export function isAutoLockSetting(v: unknown): v is AutoLockSetting {
+  const s = v as Record<string, unknown> | null;
+  return typeof s === 'object' && s !== null && minutesOrNull(s['minutes']) && minutesOrNull(s['configMinutes']);
+}
 
 export class ToyotaPlatform implements DynamicPlatformPlugin {
   private readonly cached = new Map<string, PlatformAccessory>();
@@ -174,6 +191,23 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
     return { load: () => file.load()?.wakes, save: (wakes) => file.save({ wakes }) };
   }
 
+  // A change made in HomeKit lasts until the Homebridge setting itself is changed.
+  private autoLockOptions(vin: string, configured: number | undefined): NonNullable<ControllerOptions['autoLock']> {
+    const file = new FileStore(join(this.api.user.storagePath(), 'homebridge-toyota', `autolock-setting-${vin}.json`), isAutoLockSetting);
+    const saved = file.load();
+    const minutes = effectiveAutoLockMinutes(saved, configured);
+    if (minutes !== configured) {
+      {
+        this.log.info(`${mask(vin)}: ${minutes === undefined ? 'auto-lock is off' : `auto-lock after ${minutes} min`}, as set in HomeKit.`);
+      }
+    }
+    return {
+      afterMs: minutes === undefined ? undefined : minutes * 60_000,
+      store: this.autoLockStore(vin),
+      onSetting: (m) => file.save({ minutes: m ?? null, configMinutes: configured ?? null }),
+    };
+  }
+
   private autoLockStore(vin: string): AutoLockStore {
     const file = new FileStore(join(this.api.user.storagePath(), 'homebridge-toyota', `autolock-${vin}.json`), isAutoLockState);
     return { load: () => file.load(), save: (state) => file.save(state) };
@@ -283,7 +317,7 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
         hazards: hasRemoteCapability(vehicle.capabilities, 'hazard'),
         onDue: (at) => this.poller?.wakeBy(at),
         onActivity: () => this.poller?.hurry(Date.now() + FAST_POLL_WINDOW_MS),
-        autoLock: config.autoLockMinutes === undefined ? undefined : { afterMs: config.autoLockMinutes * 60_000, store: this.autoLockStore(vehicle.vin) },
+        autoLock: this.autoLockOptions(vehicle.vin, config.autoLockMinutes),
       },
       view,
       this.log,

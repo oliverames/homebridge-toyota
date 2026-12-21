@@ -816,3 +816,36 @@ describe('Identify', () => {
     expect(t.tried).toEqual(['hazardsOn', 'hazardsOff', 'hazardsOff', 'hazardsOff']);
   });
 });
+
+describe('auto-lock set in HomeKit', () => {
+  function car(afterMs?: number) {
+    const saved: (number | undefined)[] = [];
+    let state: unknown;
+    const lines: string[] = [];
+    const controller = new VehicleController('VIN', '21MM', new FakeApi(),
+      { remoteStart: false, exposeBattery: false, now: () => 5_000_000, sleep: async () => {},
+        autoLock: { afterMs, store: { load: () => ({ attempts: 2, evidenceWakes: 3, unlockedSince: 1, lastUserUnlock: 4_000_000 }), save: (s) => { state = structuredClone(s); } }, onSetting: (m) => saved.push(m) } },
+      { stateChanged() {}, commandFailed() {} }, { info: (m) => lines.push(m), warn: (m) => lines.push(m), debug() {} });
+    return { controller, saved, state: () => state, lines };
+  }
+
+  it('rounds to whole minutes within 1 minute and 24 hours, turns off at 0, and saves each change', () => {
+    const t = car(10 * 60_000);
+    expect(t.controller.autoLockSeconds()).toBe(600);
+    expect(t.controller.setAutoLockSeconds(600)).toBe(600);
+    expect(t.saved).toEqual([]);
+    expect(t.controller.setAutoLockSeconds(170)).toBe(180);
+    expect(t.controller.setAutoLockSeconds(5)).toBe(60);
+    expect(t.controller.setAutoLockSeconds(10 ** 9)).toBe(86_400);
+    expect(t.controller.setAutoLockSeconds(0)).toBe(0);
+    expect(t.saved).toEqual([3, 1, 1440, undefined]);
+    expect(t.lines.at(-1)).toBe('Auto-lock turned off in HomeKit.');
+  });
+
+  it('starts the count again but keeps the grace after a HomeKit unlock', () => {
+    const t = car();
+    expect(t.controller.autoLockSeconds()).toBe(0);
+    t.controller.setAutoLockSeconds(300);
+    expect(t.state()).toEqual({ attempts: 0, evidenceWakes: 0, lastUserUnlock: 4_000_000 });
+  });
+});

@@ -44,7 +44,8 @@ export interface ControllerOptions {
   evChargingRefreshMs?: number;
   evWakeStore?: WakeStore;
   doorCheckOnCharge?: boolean;
-  autoLock?: { afterMs: number; store?: AutoLockStore };
+  /** `afterMs` undefined: off until HomeKit turns it on. `onSetting` saves a change made in HomeKit (minutes, or undefined for off). */
+  autoLock?: { afterMs?: number; store?: AutoLockStore; onSetting?: (minutes: number | undefined) => void };
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
 }
@@ -96,6 +97,7 @@ export class VehicleController {
   private autoLockState?: AutoLockState;
   private readonly startedAt: number;
   private autoLockReason?: string;
+  private autoLockAfterMs?: number;
   /** A lock or unlock Toyota shows as done, on a car report older than the command. */
   private unproven?: { command: 'lock' | 'unlock'; sentAt: number };
   private identifiedAt?: number;
@@ -112,6 +114,37 @@ export class VehicleController {
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.delays = options.verifyDelaysMs ?? DEFAULT_VERIFY_DELAYS_MS;
     this.startedAt = this.now();
+    this.autoLockAfterMs = options.autoLock?.afterMs;
+  }
+
+  /** HomeKit's auto-lock timeout: 0 when off. */
+  autoLockSeconds(): number {
+    return this.autoLockAfterMs === undefined ? 0 : Math.round(this.autoLockAfterMs / 1000);
+  }
+
+  /** Change auto-lock from HomeKit. 0 turns it off; anything else is rounded to whole minutes, 1 minute to 24 hours. */
+  setAutoLockSeconds(seconds: number): number {
+    if (!this.options.autoLock) {
+      return this.autoLockSeconds();
+    }
+    const minutes = !Number.isFinite(seconds) || seconds <= 0 ? undefined : Math.min(Math.max(Math.round(seconds / 60), 1), 24 * 60);
+    const afterMs = minutes === undefined ? undefined : minutes * 60_000;
+    if (afterMs === this.autoLockAfterMs) {
+      return this.autoLockSeconds();
+    }
+    this.autoLockAfterMs = afterMs;
+    // Start the count again, so a long-unlocked car is not locked the moment the setting changes.
+    const lastUserUnlock = this.loadAutoLockState().lastUserUnlock;
+    this.autoLockState = { ...emptyAutoLockState(), ...(lastUserUnlock === undefined ? {} : { lastUserUnlock }) };
+    this.autoLockReason = undefined;
+    this.saveAutoLockState();
+    try {
+      this.options.autoLock.onSetting?.(minutes);
+    } catch (error) {
+      this.log.warn(`Could not save the auto-lock setting: ${describe(error)}`);
+    }
+    this.log.info(minutes === undefined ? 'Auto-lock turned off in HomeKit.' : `Auto-lock set in HomeKit to ${minutes} min.`);
+    return this.autoLockSeconds();
   }
 
   get commandPending(): boolean {
@@ -429,9 +462,9 @@ export class VehicleController {
   }
 
   private async autoLockStep(mayWake: boolean): Promise<void> {
-    const config = this.options.autoLock;
+    const afterMs = this.autoLockAfterMs;
     const status = this.lockView();
-    if (!config || !status || this.pending || this.waking) {
+    if (afterMs === undefined || !status || this.pending || this.waking) {
       return;
     }
     try {
@@ -463,7 +496,7 @@ export class VehicleController {
         }
       }
       const now = this.now();
-      const decision = decideAutoLock(state, { status: this.lockView() ?? status, telemetry, running, now, afterMs: config.afterMs });
+      const decision = decideAutoLock(state, { status: this.lockView() ?? status, telemetry, running, now, afterMs });
       this.saveAutoLockState();
       if (decision.action === 'none') {
         if (decision.reason !== this.autoLockReason && status.doorsLocked === false) {
@@ -550,7 +583,7 @@ export class VehicleController {
     if (command === 'lock' || command === 'unlock') {
       this.unproven = undefined;
     }
-    if (command === 'unlock' && this.options.autoLock) {
+    if (command === 'unlock' && this.options.autoLock && this.autoLockAfterMs !== undefined) {
       this.autoLockState = { ...emptyAutoLockState(), lastUserUnlock: this.now() };
       this.saveAutoLockState();
     }

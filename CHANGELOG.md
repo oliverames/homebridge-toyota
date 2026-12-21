@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.1 - 2026-12-21
+
+- The car's lock carries HomeKit's own auto-lock timeout. Apps that show it can change the auto-lock delay or turn auto-lock off without a Homebridge restart. A change made there lasts until the Homebridge auto-lock setting itself is changed, and it starts the unlocked count again.
+
 ## 0.7.0 - 2026-12-21
 
 - Auto-lock no longer treats a door, hatch or hood with no reported position as closed. It asks the car for a full report first, and logs a warning instead of locking if the car never says.
