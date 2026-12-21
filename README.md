@@ -87,6 +87,20 @@ Open the plugin's settings page, click **Sign in / Send code**, enter the code T
 
 Run the plugin in its own [child bridge](https://github.com/homebridge/homebridge/wiki/Child-Bridges) (the `_bridge` block above) so a Toyota outage or restart never touches your other accessories.
 
+### Matter lock (experimental, Homebridge 2)
+
+On Homebridge 2 with Matter turned on for the plugin's child bridge, the doors are also published as a Matter door lock. Apple Home shows an Auto-Lock setting for Matter locks, but not for HomeKit bridge locks, so this is how to change auto-lock from the Home app.
+
+To turn it on, add a Matter block to the child bridge and restart Homebridge:
+
+```json
+"_bridge": { "username": "...", "port": 51835, "matter": { "port": 5541 } }
+```
+
+Then pair the Matter bridge in Home with the code Homebridge shows for it. The lock appears next to the HomeKit one, so hide or remove whichever you don't want. Both lock and unlock the car, and both show the same state.
+
+The Home app's Auto-Lock setting is the plugin's `autoLock` setting. In Matter the lock itself does the relocking, and here the lock is the plugin, so a change in Home is saved to the Homebridge settings, and the reverse is shown in Home. The plugin's checks still apply: it never locks while a door, the hatch or the hood is open, or while the car is on or moving. Turning Auto-Lock off in Home turns off the plugin's auto-lock.
+
 ## Remote Start that gets the car ready first
 
 Turning on the Remote Start switch doesn't just fire the engine. It makes sure the car is in a state you'd want to start it in. Each step is skipped when the vehicle already satisfies it:

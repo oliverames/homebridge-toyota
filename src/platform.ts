@@ -8,6 +8,7 @@ import { parseConfig, type ToyotaConfig } from './config';
 import { type ControllerOptions, describe, type InterestWakeStore, VehicleController, type WakeStore } from './controller';
 import { type AutoLockStore, isAutoLockState } from './autolock';
 import { saveAutoLockToConfig } from './configfile';
+import { fanOut, MatterDoorLock, type MatterApi } from './matterlock';
 import { EventHistory, recordingLogger } from './history';
 import { type Generation, hasRemoteCapability, prepareCapabilities, type VehicleSummary } from './parse';
 import { FAST_POLL_WINDOW_MS, Poller, type PollOutcome } from './poller';
@@ -49,6 +50,8 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
   private readonly cached = new Map<string, PlatformAccessory>();
   private readonly controllers: VehicleController[] = [];
   private readonly views: VehicleAccessory[] = [];
+  private readonly matterLocks: MatterDoorLock[] = [];
+  private readonly matterCached = new Set<string>();
   private readonly config?: ToyotaConfig;
   /** Tells this platform's block apart in config.json when there are several. */
   private readonly configName?: string;
@@ -82,8 +85,18 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
     api.on('didFinishLaunching', () => this.start());
     api.on('shutdown', () => {
       this.poller?.stop();
+      this.matterLocks.forEach((m) => m.stop());
       this.stopSessionWatch();
     });
+  }
+
+  configureMatterAccessory(accessory: { UUID: string }): void {
+    this.matterCached.add(accessory.UUID);
+  }
+
+  /** Homebridge 2 with Matter turned on for this bridge; undefined otherwise. */
+  private get matter(): MatterApi | undefined {
+    return (this.api as unknown as { matter?: MatterApi }).matter;
   }
 
   configureAccessory(accessory: PlatformAccessory): void {
@@ -273,6 +286,7 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
     for (const vehicle of vehicles) {
       seen.add(this.addVehicle(vehicle));
     }
+    void this.publishMatterLocks();
     for (const [uuid, accessory] of this.cached) {
       if (!seen.has(uuid)) {
         this.log.info(`Removing accessory for a vehicle no longer on the account: ${accessory.displayName}`);
@@ -281,6 +295,27 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
       }
     }
     this.discovered = true;
+  }
+
+  private async publishMatterLocks(): Promise<void> {
+    const matter = this.matter;
+    if (!matter) {
+      return;
+    }
+    try {
+      const keep = new Set(this.matterLocks.map((m) => m.uuid));
+      const stale = [...this.matterCached].filter((uuid) => !keep.has(uuid)).map((UUID) => ({ UUID }));
+      if (stale.length > 0) {
+        await matter.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, stale);
+      }
+      if (this.matterLocks.length > 0) {
+        await matter.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, this.matterLocks.map((m) => m.accessory()));
+        this.matterLocks.forEach((m) => m.start());
+        this.log.info(`Matter: published ${this.matterLocks.length === 1 ? 'the doors' : `${this.matterLocks.length} vehicles' doors`} as a Matter lock.`);
+      }
+    } catch (error) {
+      this.log.warn(`Matter: could not publish the lock (${describe(error)}).`);
+    }
   }
 
   private addVehicle(vehicle: VehicleSummary): string {
@@ -312,6 +347,15 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
       home: config.home,
     };
     const view = new VehicleAccessory(this.api, this.log, accessory, vehicle, options);
+    const matterLock = this.matter
+      ? new MatterDoorLock(this.matter, this.log, {
+          vin: vehicle.vin,
+          name: `${config.vehicleName ?? vehicle.displayName} Doors`,
+          model: [vehicle.modelYear, vehicle.modelName].filter(Boolean).join(' ') || 'Vehicle',
+          firmware: PLUGIN_VERSION,
+          combine: config.combineLocks && capabilities.lockTrunk,
+        })
+      : undefined;
     const controller = new VehicleController(
       vehicle.vin,
       generation ?? DEFAULT_GENERATION,
@@ -334,10 +378,14 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
         onActivity: () => this.poller?.hurry(Date.now() + FAST_POLL_WINDOW_MS),
         autoLock: this.autoLockOptions(vehicle.vin, config.autoLockMinutes),
       },
-      view,
+      matterLock ? fanOut(view, matterLock) : view,
       this.log,
     );
     view.attach(controller);
+    if (matterLock) {
+      matterLock.bind(controller);
+      this.matterLocks.push(matterLock);
+    }
     this.controllers.push(controller);
     this.views.push(view);
     return uuid;

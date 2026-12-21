@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0 - 2026-12-21
+
+- Experimental Matter lock: on Homebridge 2 with Matter turned on for the plugin's child bridge, the doors are also a Matter door lock. Its auto-relock time is the plugin's auto-lock setting, so the Home app's Auto-Lock setting changes it, and it stays in sync with Homebridge.
+
 ## 0.7.2 - 2026-12-21
 
 - A change to auto-lock in HomeKit is also written to the plugin's Homebridge settings, so the two stay the same. Nothing else in `config.json` changes.
