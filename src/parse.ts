@@ -430,8 +430,8 @@ export interface ElectricStatus {
   reportedAtMs?: number;
 }
 
-// Undocumented codes. 40 (charging) is confirmed on a 21MM bZ; the rest follow
-// github.com/bhaggs/ha-toyota-na: 12 unplugged, 36 plugged in, 45 charging ended, 56 and 60 DC charging.
+// Undocumented codes. 12 (unplugged) and 40 (charging) are confirmed on a 21MM bZ; the rest follow
+// github.com/bhaggs/ha-toyota-na: 36 plugged in, 45 charging ended, 56 and 60 DC charging.
 const UNPLUGGED_CODE = 12;
 const PLUGGED_IN_CODES = new Set([36, 40, 45, 56, 60]);
 
