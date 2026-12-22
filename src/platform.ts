@@ -58,6 +58,8 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
   private poller?: Poller;
   private discovered = false;
   private degraded = false;
+  /** Matter devices that stand in for a HomeKit accessory, by the accessory's UUID. */
+  private readonly replaced = new Map<MatterDoorLock, string>();
   private vehicleApi?: ToyotaVehicleApi;
   private client?: ToyotaClient;
   private statusFile?: FileStore<VehicleStatus>;
@@ -252,6 +254,7 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
     for (const view of this.views) {
       view.setUnavailable(outcome === 'fatal');
     }
+    this.matterLocks.forEach((m) => m.setUnavailable(outcome === 'fatal'));
     if (outcome === 'ok') {
       if (this.degraded) {
         this.log.info('Toyota connected services are reachable again.');
@@ -303,7 +306,7 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
       return;
     }
     try {
-      const keep = new Set(this.matterLocks.map((m) => m.uuid));
+      const keep = new Set(this.matterLocks.flatMap((m) => m.uuids()));
       const stale = [...this.matterCached.keys()].filter((uuid) => !keep.has(uuid)).map((UUID) => ({ UUID }));
       if (stale.length > 0) {
         await matter.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, stale);
@@ -317,19 +320,39 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
         await m.ready();
         const accessory = m.accessory();
         await matter.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
+        const control = m.controlAccessory();
+        if (control) {
+          await matter.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [control]);
+        }
         await m.start();
-        this.log.info(`Matter: published ${accessory.displayName} as a lock with ${accessory.parts?.length ?? 0} more sensors and controls.`);
+        this.log.info(`Matter: published ${accessory.displayName} as a lock with ${accessory.parts?.length ?? 0} more sensors${control ? `, and ${control.displayName}` : ''}.`);
+        this.removeReplacedAccessory(m);
       } catch (error) {
         this.log.warn(`Matter: could not publish the vehicle (${describe(error)}).`);
       }
     }));
   }
 
+  /** With the HomeKit accessory turned off, removes it once the Matter device that replaces it is published. */
+  private removeReplacedAccessory(matterLock: MatterDoorLock): void {
+    const uuid = this.replaced.get(matterLock);
+    const accessory = uuid && this.cached.get(uuid);
+    if (uuid && accessory) {
+      this.log.info(`Removing the HomeKit accessory ${accessory.displayName}; the Matter device replaces it.`);
+      this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
+      this.cached.delete(uuid);
+    }
+  }
+
   private addVehicle(vehicle: VehicleSummary): string {
     const config = this.config!;
     const uuid = this.api.hap.uuid.generate(`toyota:${vehicle.vin.toUpperCase()}`);
+    const homekit = config.homekitAccessory || !this.matter;
+    if (homekit && !config.homekitAccessory) {
+      this.log.warn('Matter is not on for this bridge, so the HomeKit accessory stays although "homekitAccessory" is off.');
+    }
     let accessory = this.cached.get(uuid);
-    if (!accessory) {
+    if (!accessory && homekit) {
       accessory = new this.api.platformAccessory(config.vehicleName ?? vehicle.displayName, uuid);
       this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
       this.cached.set(uuid, accessory);
@@ -343,18 +366,19 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
     this.log.info(`${vehicle.displayName}: generation ${generation ?? DEFAULT_GENERATION}; remote capabilities [${vehicle.capabilities.join(', ') || 'none reported'}]; subscriptions: ${subscriptions}.`);
 
     const capabilities = prepareCapabilities(vehicle, generation ?? DEFAULT_GENERATION);
+    const climate = config.remoteStartStyle === 'auto' ? looksElectric(vehicle) : config.remoteStartStyle === 'fan';
     const options = {
       exposeOpenings: config.exposeOpenings,
       exposeBattery: config.exposeBattery,
       chargingCable: config.chargingCable,
       remoteStart: config.remoteStartEnabled,
-      climate: looksElectric(vehicle),
+      climate,
       hatchLock: capabilities.lockTrunk,
       combineLocks: config.combineLocks,
       name: config.vehicleName,
       home: config.home,
     };
-    const view = new VehicleAccessory(this.api, this.log, accessory, vehicle, options);
+    const view = homekit && accessory ? new VehicleAccessory(this.api, this.log, accessory, vehicle, options) : undefined;
     const matterLock = this.matter
       ? new MatterDoorLock(this.matter, this.log, {
           vin: vehicle.vin,
@@ -364,12 +388,13 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
           combine: config.combineLocks && capabilities.lockTrunk,
           vehicle: {
             label: config.vehicleName ?? vehicle.displayName,
-            exposeOpenings: config.exposeOpenings,
-            exposeBattery: config.exposeBattery,
-            chargingCable: config.chargingCable,
-            remoteStart: config.remoteStartEnabled,
-            climate: looksElectric(vehicle),
-            home: config.home,
+            exposeOpenings: config.matterSensors && config.exposeOpenings,
+            exposeBattery: config.matterSensors && config.exposeBattery,
+            chargingCable: config.matterSensors && config.chargingCable,
+            remoteStart: config.remoteStartEnabled && config.matterClimate !== 'off',
+            climate,
+            combineControl: config.matterClimate === 'combined',
+            home: config.matterSensors ? config.home : undefined,
             friendlyLabel,
           },
         })
@@ -396,16 +421,27 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
         onActivity: () => this.poller?.hurry(Date.now() + FAST_POLL_WINDOW_MS),
         autoLock: this.autoLockOptions(vehicle.vin, config.autoLockMinutes),
       },
-      matterLock ? fanOut(view, matterLock) : view,
+      fanOut(...[view, matterLock].filter((l) => l !== undefined)),
       this.log,
     );
-    view.attach(controller);
+    if (view) {
+      view.attach(controller);
+      this.views.push(view);
+    }
     if (matterLock) {
       matterLock.bind(controller);
       this.matterLocks.push(matterLock);
+      if (!homekit) {
+        this.replaced.set(matterLock, uuid);
+        if (config.wakeOnHomeAppOpen) {
+          this.log.warn('A fresh report on opening Home needs the HomeKit accessory, which is off; Matter does not tell the plugin when Home opens.');
+        }
+        if (capabilities.lockTrunk && !config.combineLocks) {
+          this.log.warn('The separate Hatch Lock is only in the HomeKit accessory, which is off.');
+        }
+      }
     }
     this.controllers.push(controller);
-    this.views.push(view);
     return uuid;
   }
 }
@@ -438,6 +474,8 @@ export function describeSettings(config: ToyotaConfig): string {
     config.remoteStartEnabled ? `Remote Start on${config.remoteStartPrepare ? ' with preparation' : ''}` : 'Remote Start off',
     `sensors ${config.exposeOpenings ? 'on' : 'off'}`,
     `battery ${config.exposeBattery ? 'on' : 'off'}`,
+    `HomeKit accessory ${config.homekitAccessory ? 'on' : 'off'}`,
+    `Matter (if on for this bridge): ${config.matterSensors ? 'lock and sensors' : 'lock only'}, climate ${config.matterClimate}`,
     `charging cable sensor ${config.chargingCable ? 'on' : 'off'}`,
   ];
   if (config.generation) {

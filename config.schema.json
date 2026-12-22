@@ -127,6 +127,36 @@
         "type": "boolean",
         "default": true
       },
+      "homekitAccessory": {
+        "title": "HomeKit accessory",
+        "description": "On by default. Turn off to have only the Matter device, once you have paired this plugin's Matter bridge in Home. The HomeKit accessory is then removed, with its room, scenes and automations. Ignored when Matter is not on for this bridge.",
+        "type": "boolean",
+        "default": true
+      },
+      "matter": {
+        "title": "Matter device",
+        "type": "object",
+        "description": "Used only on Homebridge 2 with Matter turned on for this plugin's bridge.",
+        "properties": {
+          "sensors": {
+            "title": "Include the sensors and EV battery",
+            "description": "On by default. Turn off for only the lock.",
+            "type": "boolean",
+            "default": true
+          },
+          "climate": {
+            "title": "Climate or Remote Start",
+            "description": "Combined puts it in the car's own tile, and the Home app then shows All Off on that tile instead of Locked. Needs Remote Start on.",
+            "type": "string",
+            "default": "separate",
+            "oneOf": [
+              { "title": "Its own tile", "enum": ["separate"] },
+              { "title": "Combined with the car", "enum": ["combined"] },
+              { "title": "Not in Matter", "enum": ["off"] }
+            ]
+          }
+        }
+      },
       "exposeOpenings": {
         "title": "Door, window, trunk and hood contact sensors",
         "description": "One native contact sensor per opening the vehicle reports.",
@@ -154,6 +184,17 @@
             "description": "Off by default. HomeKit has no remote-start type, so this is the plugin's single non-native service: a switch that starts or stops the engine, or on an electric car a fan named Climate. Starting a vehicle remotely from an automation is easy to trigger by accident.",
             "type": "boolean",
             "default": false
+          },
+          "style": {
+            "title": "Show it as",
+            "description": "Automatic is a fan named Climate on an electric car, where a remote start only runs the climate, and a switch named Remote Start on others. Changing this replaces the control, along with any scene or automation that used it.",
+            "type": "string",
+            "default": "auto",
+            "oneOf": [
+              { "title": "Automatic", "enum": ["auto"] },
+              { "title": "Climate (fan)", "enum": ["fan"] },
+              { "title": "Remote Start (switch)", "enum": ["switch"] }
+            ]
           },
           "prepare": {
             "title": "Prepare the vehicle before starting",
@@ -192,7 +233,12 @@
     {
       "type": "fieldset",
       "title": "Features",
-      "items": ["combineLocks", "exposeOpenings", "exposeBattery", "chargingCable", "remoteStart.enabled", "remoteStart.prepare", "autoLock.enabled", "autoLock.afterMinutes", "home.latitude", "home.longitude", "home.radiusMeters"]
+      "items": ["combineLocks", "exposeOpenings", "exposeBattery", "chargingCable", "remoteStart.enabled", "remoteStart.style", "remoteStart.prepare", "autoLock.enabled", "autoLock.afterMinutes", "home.latitude", "home.longitude", "home.radiusMeters"]
+    },
+    {
+      "type": "fieldset",
+      "title": "HomeKit and Matter",
+      "items": ["homekitAccessory", "matter.sensors", "matter.climate"]
     },
     {
       "type": "fieldset",

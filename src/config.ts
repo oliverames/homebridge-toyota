@@ -11,6 +11,11 @@ export const DEFAULT_STALE_REPORT_HOURS = 0;
 export const MIN_STALE_REPORT_HOURS = 3;
 export const MAX_STALE_REPORT_HOURS = 48;
 
+export const MATTER_CLIMATE = ['separate', 'combined', 'off'] as const;
+export type MatterClimate = (typeof MATTER_CLIMATE)[number];
+export const REMOTE_START_STYLES = ['auto', 'fan', 'switch'] as const;
+export type RemoteStartStyle = (typeof REMOTE_START_STYLES)[number];
+
 export interface ToyotaConfig {
   username: string;
   password: string;
@@ -34,11 +39,19 @@ export interface ToyotaConfig {
   autoLockMinutes?: number;
   /** One HomeKit lock for the doors and the hatch. On unless `combineLocks` is false. */
   combineLocks: boolean;
+  /** The HomeKit accessory. False leaves only the Matter device, and only works with Matter on. On unless `homekitAccessory` is false. */
+  homekitAccessory: boolean;
+  /** Put the sensors and EV battery on the Matter device, not only the lock. On unless `matter.sensors` is false. */
+  matterSensors: boolean;
+  /** Climate or Remote Start over Matter: its own tile, part of the car's tile, or not at all. */
+  matterClimate: MatterClimate;
   exposeOpenings: boolean;
   exposeBattery: boolean;
   /** Contact sensor for the charging cable. On unless `chargingCable` or `exposeBattery` is false. */
   chargingCable: boolean;
   remoteStartEnabled: boolean;
+  /** Fan named Climate or switch named Remote Start. Automatic: a fan on an electric car. */
+  remoteStartStyle: RemoteStartStyle;
   /** Lock, close and check the vehicle before Remote Start. On unless `remoteStart.prepare` is false. */
   remoteStartPrepare: boolean;
   /** AppSync key, only needed for 24MM remote commands. */
@@ -60,6 +73,14 @@ export interface ConfigResult {
 
 function optString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
+}
+
+function choice<T extends string>(value: unknown, choices: readonly T[], name: string, warnings: string[]): T {
+  const found = choices.find((c) => c === value);
+  if (value !== undefined && !found) {
+    warnings.push(`"${name}" must be one of ${choices.join(', ')}; using ${choices[0]}.`);
+  }
+  return found ?? choices[0]!;
 }
 
 export function parseConfig(raw: Record<string, unknown>): ConfigResult {
@@ -165,6 +186,10 @@ export function parseConfig(raw: Record<string, unknown>): ConfigResult {
   const remoteStartPrepare =
     !(typeof remoteStart === 'object' && remoteStart !== null) || (remoteStart as Record<string, unknown>)['prepare'] !== false;
 
+  const remoteStartStyle = choice((remoteStart as Record<string, unknown> | undefined | null)?.['style'], REMOTE_START_STYLES, 'remoteStart.style', warnings);
+  const matter = typeof raw['matter'] === 'object' && raw['matter'] !== null ? (raw['matter'] as Record<string, unknown>) : {};
+  const matterClimate = choice(matter['climate'], MATTER_CLIMATE, 'matter.climate', warnings);
+
   if (errors.length > 0 || !username || !password || !apiKey) {
     return { errors, warnings };
   }
@@ -185,6 +210,10 @@ export function parseConfig(raw: Record<string, unknown>): ConfigResult {
       doorCheckOnCharge: raw['doorCheckOnCharge'] === true,
       autoLockMinutes,
       combineLocks: raw['combineLocks'] !== false,
+      homekitAccessory: raw['homekitAccessory'] !== false,
+      matterSensors: matter['sensors'] !== false,
+      matterClimate,
+      remoteStartStyle,
       exposeOpenings: raw['exposeOpenings'] !== false,
       exposeBattery: raw['exposeBattery'] !== false,
       chargingCable: raw['chargingCable'] !== false && raw['exposeBattery'] !== false,

@@ -89,7 +89,7 @@ Run the plugin in its own [child bridge](https://github.com/homebridge/homebridg
 
 ### Matter (experimental, Homebridge 2)
 
-On Homebridge 2 with Matter turned on for the plugin's child bridge, the car is also published as one Matter device: a door lock that carries the EV battery, the doors, windows, hatch and hood, the charging cable, At Home and Climate or Remote Start. The Home app shows no auto-lock setting for the HomeKit lock, but it does for the Matter one: open the lock's settings and look for **Automatically Lock After**.
+On Homebridge 2 with Matter turned on for the plugin's child bridge, the car is also published as one Matter device: a door lock that carries the EV battery, the doors, windows, hatch and hood, the charging cable and At Home. Climate or Remote Start is a second device. The Home app shows no auto-lock setting for the HomeKit lock, but it does for the Matter one: open the lock's settings and look for **Automatically Lock After**.
 
 To turn it on, add a Matter block to the child bridge and restart Homebridge:
 
@@ -98,6 +98,12 @@ To turn it on, add a Matter block to the child bridge and restart Homebridge:
 ```
 
 Then pair the Matter bridge in Home with the code Homebridge shows for it. The car appears next to the HomeKit accessory. Both control the car and show the same state.
+
+You can choose how it looks in the plugin's settings:
+
+- `matter.climate`: Climate or Remote Start as its own tile (`separate`), in the car's tile (`combined`), or not in Matter (`off`). Combined, Home shows All Off on the car's tile instead of Locked.
+- `matter.sensors`: `false` publishes only the lock.
+- `homekitAccessory`: `false` removes the HomeKit accessory, with its room, scenes and automations, once the Matter device is published. Pair the Matter bridge first. What you give up: the fresh report when you open Home (`wakeOnHomeAppOpen`), a separate Hatch Lock, sensors named for you, and the jammed and fault indications.
 
 Home shows the Matter car as one tile but gives every part the device's name, so rename the sensors in its settings. The plugin waits up to a minute for the car's first report before publishing, and a sensor the car first reports later is added at the next Homebridge restart.
 
@@ -137,7 +143,11 @@ Set `remoteStart.prepare` to `false` to start immediately instead. Toyota allows
 | `exposeOpenings` | No | `true` | Contact sensors for doors, windows, trunk, hood and moonroof. |
 | `exposeBattery` | No | `true` | Battery service when a charge level is reported. |
 | `chargingCable` | No | `true` | Contact sensor for the charging cable, for EVs that report it. Needs `exposeBattery`. |
+| `homekitAccessory` | No | `true` | `false` leaves only the Matter device. Ignored when Matter is off for this bridge. |
+| `matter.sensors` | No | `true` | Put the sensors and EV battery on the Matter device, not only the lock. |
+| `matter.climate` | No | `separate` | Climate or Remote Start over Matter: `separate`, `combined` or `off`. |
 | `remoteStart.enabled` | No | `false` | Adds Remote Start: a Climate fan on an electric car, a switch on others. |
+| `remoteStart.style` | No | `auto` | `fan` shows Climate, `switch` shows Remote Start. `auto` is a fan on an electric car. |
 | `remoteStart.prepare` | No | `true` | Lock, close and check the vehicle before starting. |
 | `graphqlApiKey` | 24MM only | (none) | AppSync key for 24MM remote commands. |
 | `oneTimePasscode` | No | (none) | Fallback when the settings page isn't available. Clear it after use. |

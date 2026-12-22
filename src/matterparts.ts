@@ -14,6 +14,8 @@ export interface MatterVehicleOptions {
   remoteStart: boolean;
   /** An electric car's remote start only runs the climate: a fan named Climate instead of an outlet named Remote Start. */
   climate: boolean;
+  /** Climate or Remote Start as part of the car's own device instead of a second one. */
+  combineControl: boolean;
   home?: { latitude: number; longitude: number; radiusMeters: number };
   friendlyLabel: (label: string) => string;
 }
@@ -61,12 +63,21 @@ export function matterParts(state: VehicleState, options: MatterVehicleOptions):
     const occupied = distanceMeters(state.status.location, options.home) <= options.home.radiusMeters;
     add(AT_HOME_PART, 'At Home', 'MotionSensor', { occupancySensing: { occupancy: { occupied } } });
   }
-  if (options.remoteStart && options.climate) {
-    add(CLIMATE_PART, 'Climate', 'Fan', { fanControl: { fanModeSequence: OFF_HIGH, ...fanAttributes(state.running === true) } });
-  } else if (options.remoteStart) {
-    add(REMOTE_START_PART, 'Remote Start', 'OnOffOutlet', { onOff: { onOff: state.running === true } });
-  }
   return parts;
+}
+
+/**
+ * Climate or Remote Start: a device of its own, or a part of the car. As a part, Home's tile for the car reads
+ * All Off instead of Locked.
+ */
+export function matterControl(state: VehicleState, options: MatterVehicleOptions): MatterPart | undefined {
+  if (!options.remoteStart) {
+    return undefined;
+  }
+  const on = state.running === true;
+  return options.climate
+    ? { id: CLIMATE_PART, name: `${options.label} Climate`, type: 'Fan', clusters: { fanControl: { fanModeSequence: OFF_HIGH, ...fanAttributes(on) } } }
+    : { id: REMOTE_START_PART, name: `${options.label} Remote Start`, type: 'OnOffOutlet', clusters: { onOff: { onOff: on } } };
 }
 
 /** A part Homebridge saved from an earlier run, for a sensor this run has not heard about yet. Undefined when it is turned off now. */

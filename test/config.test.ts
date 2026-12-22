@@ -22,7 +22,7 @@ describe('parseConfig', () => {
   it('vehicle wake is opt-in and off by default, with a minimum interval when set', () => {
     // Off by default: no stale-report wake and no Home app wake until opted in.
     expect(parseConfig(base).config?.staleReportHours).toBe(0);
-    expect(parseConfig(base).config).toMatchObject({ doorCheckOnCharge: false, combineLocks: true });
+    expect(parseConfig(base).config).toMatchObject({ doorCheckOnCharge: false, combineLocks: true, homekitAccessory: true });
     expect(parseConfig({ ...base, doorCheckOnCharge: true, combineLocks: false }).config).toMatchObject({ doorCheckOnCharge: true, combineLocks: false });
     expect(parseConfig(base).config?.wakeOnHomeAppOpen).toBe(false);
     // Opting in below the minimum is clamped to the minimum (protects the 12 V battery and rate limits).
@@ -46,6 +46,15 @@ describe('parseConfig', () => {
     expect(parseConfig({ ...base, remoteStart: { enabled: true } }).config?.remoteStartEnabled).toBe(true);
     expect(parseConfig({ ...base, remoteStart: {} }).config?.remoteStartEnabled).toBe(false);
   });
+  it('reads how Climate and Matter are shown, and falls back on a value it does not know', () => {
+    expect(parseConfig(base).config).toMatchObject({ remoteStartStyle: 'auto', matterSensors: true, matterClimate: 'separate' });
+    const set = parseConfig({ ...base, remoteStart: { style: 'switch' }, matter: { sensors: false, climate: 'combined' } });
+    expect(set.config).toMatchObject({ remoteStartStyle: 'switch', matterSensors: false, matterClimate: 'combined' });
+    const wrong = parseConfig({ ...base, matter: { climate: 'both' } });
+    expect(wrong.config?.matterClimate).toBe('separate');
+    expect(wrong.warnings).toHaveLength(1);
+  });
+
   it('prepares the vehicle before Remote Start unless told not to', () => {
     expect(parseConfig({ ...base, remoteStart: { enabled: true } }).config?.remoteStartPrepare).toBe(true);
     expect(parseConfig(base).config?.remoteStartPrepare).toBe(true);

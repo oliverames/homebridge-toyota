@@ -108,7 +108,7 @@ describe('Matter door lock', () => {
 
 describe('the car as one Matter device', () => {
   const HOME = { latitude: 44.5, longitude: -73.2, radiusMeters: 150 };
-  const vehicle = { label: 'Car', exposeOpenings: true, exposeBattery: true, chargingCable: true, remoteStart: true, climate: true, home: HOME, friendlyLabel: (l: string) => l };
+  const vehicle = { label: 'Car', exposeOpenings: true, exposeBattery: true, chargingCable: true, remoteStart: true, climate: true, combineControl: false, home: HOME, friendlyLabel: (l: string) => l };
   const report = (over: Record<string, unknown> = {}) =>
     ({
       status: {
@@ -126,6 +126,7 @@ describe('the car as one Matter device', () => {
     }) as never;
 
   function car(options: Partial<typeof vehicle> = {}) {
+    const clock = { now: 1_000_000 };
     const update = vi.fn<MatterApi['updateAccessoryState']>(async () => undefined);
     const types = { DoorLock: 'DoorLock', ContactSensor: 'ContactSensor', MotionSensor: 'MotionSensor', OnOffOutlet: 'OnOffOutlet', Fan: 'Fan' };
     const matter: MatterApi = {
@@ -134,13 +135,13 @@ describe('the car as one Matter device', () => {
       registerPlatformAccessories: async () => undefined,
       unregisterPlatformAccessories: async () => undefined,
       updateAccessoryState: update,
-      getAccessoryState: async () => undefined,
+      getAccessoryState: async () => ({ lockState: 1, autoRelockTime: 600 }),
     };
     const controller = { command: vi.fn(async (): Promise<string | undefined> => undefined), commandPending: false, autoLockSeconds: () => 600, setAutoLockSeconds: (s: number) => s };
     const log = { info: vi.fn(), warn: vi.fn(), debug: vi.fn() };
-    const lock = new MatterDoorLock(matter, log, { vin: 'JT0000000000ABCDE', name: 'Car', model: 'bZ', combine: true, vehicle: { ...vehicle, ...options } }, () => 1_000_000);
+    const lock = new MatterDoorLock(matter, log, { vin: 'JT0000000000ABCDE', name: 'Car', model: 'bZ', combine: true, vehicle: { ...vehicle, ...options } }, () => clock.now);
     lock.bind(controller as never);
-    return { lock, update, controller };
+    return { lock, update, controller, clock };
   }
   const part = (lock: MatterDoorLock, id: string) => lock.accessory().parts?.find((p) => p.id === id);
 
@@ -148,7 +149,7 @@ describe('the car as one Matter device', () => {
     const { lock } = car();
     lock.stateChanged(report());
     await lock.ready();
-    expect(lock.accessory().parts?.map((p) => p.id)).toEqual(['opening-hood', 'charging-cable', 'at-home', 'climate']);
+    expect(lock.accessory().parts?.map((p) => p.id)).toEqual(['opening-hood', 'charging-cable', 'at-home']);
     expect(part(lock, 'opening-hood')?.clusters['booleanState']).toEqual({ stateValue: false });
     expect(part(lock, 'at-home')?.clusters['occupancySensing']).toEqual({ occupancy: { occupied: true } });
     expect(lock.accessory().clusters['powerSource']).toMatchObject({ batPercentRemaining: 150, batChargeLevel: 0, batChargeState: 3 });
@@ -166,7 +167,7 @@ describe('the car as one Matter device', () => {
   it('sends one climate command for a tap that writes both the mode and the speed, and none for its own updates', async () => {
     const { lock, controller } = car();
     lock.stateChanged(report());
-    const fan = part(lock, 'climate')!.handlers!['fanControl']!;
+    const fan = lock.controlAccessory()!.handlers['fanControl']!;
     await lock.start();
     await fan['fanModeChange']!({ fanMode: 0 });
     expect(controller.command).not.toHaveBeenCalled();
@@ -179,21 +180,48 @@ describe('the car as one Matter device', () => {
     vi.useFakeTimers();
     const { lock, update } = car();
     lock.stateChanged(report());
-    const fan = part(lock, 'climate')!.handlers!['fanControl']!;
+    const fan = lock.controlAccessory()!.handlers['fanControl']!;
     await lock.start();
     await fan['fanModeChange']!({ fanMode: 3 });
     update.mockClear();
     lock.commandFailed();
     await vi.advanceTimersByTimeAsync(300);
     vi.useRealTimers();
-    expect(update).toHaveBeenCalledWith(lock.uuid, 'fanControl', expect.objectContaining({ fanMode: 0 }), 'climate');
+    expect(update).toHaveBeenCalledWith(lock.controlUuid, 'fanControl', expect.objectContaining({ fanMode: 0 }), undefined);
   });
 
   it('is an on/off Remote Start on a car with an engine', async () => {
     const { lock, controller } = car({ climate: false });
     lock.stateChanged(report());
-    expect(part(lock, 'climate')).toBeUndefined();
-    await part(lock, 'remote-start')!.handlers!['onOff']!['on']!();
+    expect(lock.controlAccessory()?.deviceType).toBe('OnOffOutlet');
+    await lock.controlAccessory()!.handlers['onOff']!['on']!();
     expect(controller.command).toHaveBeenCalledWith('remoteStart');
+  });
+
+  it('puts the climate in the car itself when the settings combine them', async () => {
+    const { lock, update, controller } = car({ combineControl: true });
+    lock.stateChanged(report());
+    expect(lock.controlAccessory()).toBeUndefined();
+    expect(lock.uuids()).toEqual([lock.uuid]);
+    const fan = part(lock, 'climate')!.handlers!['fanControl']!;
+    await lock.start();
+    lock.stop();
+    expect(update).toHaveBeenCalledWith(lock.uuid, 'fanControl', expect.objectContaining({ fanMode: 0 }), 'climate');
+    await fan['fanModeChange']!({ fanMode: 3 });
+    expect(controller.command).toHaveBeenCalledWith('remoteStart');
+  });
+
+  it('shows the lock as unknown when Toyota cannot be reached, and when the last report grows too old', async () => {
+    const { lock, update, clock } = car();
+    lock.stateChanged(report());
+    await lock.start();
+    lock.stop();
+    lock.setUnavailable(true);
+    expect(update).toHaveBeenLastCalledWith(lock.uuid, 'doorLock', { lockState: null });
+    lock.setUnavailable(false);
+    expect(update).toHaveBeenLastCalledWith(lock.uuid, 'doorLock', { lockState: 1 });
+    clock.now += 13 * 3600_000;
+    await lock.syncSetting();
+    expect(update).toHaveBeenLastCalledWith(lock.uuid, 'doorLock', { lockState: null });
   });
 });

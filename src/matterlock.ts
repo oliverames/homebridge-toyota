@@ -1,6 +1,6 @@
 import type { VehicleCommand } from './api';
 import type { ControllerListener, VehicleController, VehicleState } from './controller';
-import { cachedPart, CLIMATE_PART, matterBattery, matterParts, REMOTE_START_PART, type MatterPart, type MatterPartType, type MatterVehicleOptions } from './matterparts';
+import { cachedPart, CLIMATE_PART, matterBattery, matterControl, matterParts, type MatterPart, type MatterPartType, type MatterVehicleOptions } from './matterparts';
 import { allLocked } from './state';
 
 /** The parts of Homebridge 2's Matter API this plugin uses. Typed here because the plugin still builds against Homebridge 1. */
@@ -29,7 +29,7 @@ export interface MatterLockAccessory {
 
 type MatterHandlers = Record<string, Record<string, (request?: unknown) => Promise<void>>>;
 
-export type LockController = Pick<VehicleController, 'command' | 'commandPending' | 'autoLockSeconds' | 'setAutoLockSeconds'>;
+export type LockController = Pick<VehicleController, 'command' | 'commandPending' | 'identify' | 'autoLockSeconds' | 'setAutoLockSeconds'>;
 
 export interface MatterLockLog {
   info(message: string): void;
@@ -59,13 +59,15 @@ export function matterLockState(state: VehicleState, combine: boolean, nowMs: nu
 }
 
 /**
- * The car as one Matter device: its doors as a door lock, with the EV battery on the lock and, as parts of the
- * same device, its other sensors and Remote Start. The lock is for Matter controllers such as Apple Home that show a lock's
+ * The car as a Matter device: its doors as a door lock, with the EV battery on the lock and its other sensors as
+ * parts of the same device. Climate or Remote Start is a second device, or a part when the settings say so. The lock is for Matter controllers such as Apple Home that show a lock's
  * auto-relock time. Matter leaves relocking to the lock, so autoRelockTime drives this plugin's own auto-lock,
  * which keeps its checks (no lock while anything is open).
  */
 export class MatterDoorLock implements ControllerListener {
   readonly uuid: string;
+  readonly controlUuid: string;
+  private unavailable = false;
   private lastState: number | null | undefined;
   private knownSeconds: number;
   private timer?: ReturnType<typeof setInterval>;
@@ -88,6 +90,7 @@ export class MatterDoorLock implements ControllerListener {
     private readonly now: () => number = Date.now,
   ) {
     this.uuid = matter.uuid.generate(`toyota-matter-lock:${info.vin.toUpperCase()}`);
+    this.controlUuid = matter.uuid.generate(`toyota-matter-climate:${info.vin.toUpperCase()}`);
     this.knownSeconds = 0;
   }
 
@@ -118,8 +121,8 @@ export class MatterDoorLock implements ControllerListener {
     clearTimeout(timer);
   }
 
-  accessory(): MatterLockAccessory {
-    const send = (command: VehicleCommand) => async (): Promise<void> => {
+  private sender(command: VehicleCommand): () => Promise<void> {
+    return async () => {
       this.log.info(`Matter asked to ${COMMAND_WORDS[command] ?? command}.`);
       if (!this.controller) {
         throw new Error('the vehicle is not set up yet');
@@ -140,45 +143,85 @@ export class MatterDoorLock implements ControllerListener {
         }, 250);
       }
     };
-    const partHandlers = (id: string): MatterHandlers | undefined => {
-      if (id === REMOTE_START_PART) {
-        return { onOff: { on: send('remoteStart'), off: send('remoteStop') } };
-      }
-      if (id === CLIMATE_PART) {
-        return {
-          fanControl: {
-            fanModeChange: (request) => this.askClimate(Number((request as { fanMode?: unknown } | undefined)?.fanMode) > 0),
-            percentSettingChange: (request) => this.askClimate(Number((request as { percentSetting?: unknown } | undefined)?.percentSetting) > 0),
-          },
-        };
-      }
+  }
+
+  /** The UUIDs this vehicle publishes with its settings. */
+  uuids(): string[] {
+    return this.info.vehicle?.remoteStart && !this.info.vehicle.combineControl ? [this.uuid, this.controlUuid] : [this.uuid];
+  }
+
+  /** Climate or Remote Start with its handlers, when it is turned on. */
+  private control() {
+    const control = this.info.vehicle && matterControl(this.state, this.info.vehicle);
+    if (!control) {
       return undefined;
-    };
+    }
+    const handlers: MatterHandlers =
+        control.id === CLIMATE_PART
+          ? {
+              fanControl: {
+                fanModeChange: (request) => this.askClimate(Number((request as { fanMode?: unknown } | undefined)?.fanMode) > 0),
+                percentSettingChange: (request) => this.askClimate(Number((request as { percentSetting?: unknown } | undefined)?.percentSetting) > 0),
+              },
+            }
+          : { onOff: { on: this.sender('remoteStart'), off: this.sender('remoteStop') } };
+    return { ...control, handlers };
+  }
+
+  /** The second device, for Climate or Remote Start that is not part of the car's own. */
+  controlAccessory(): MatterLockAccessory | undefined {
+    const control = this.info.vehicle?.combineControl ? undefined : this.control();
+    return (
+      control && {
+        ...this.identity(this.controlUuid, control.name),
+        deviceType: this.matter.deviceTypes[control.type],
+        clusters: control.clusters,
+        handlers: control.handlers,
+      }
+    );
+  }
+
+  accessory(): MatterLockAccessory {
+    const control = this.info.vehicle?.combineControl ? this.control() : undefined;
+    const parts: (MatterPart & { handlers?: MatterHandlers })[] = [...this.parts.values(), ...(control ? [control] : [])];
     return {
-      UUID: this.uuid,
-      displayName: this.info.name,
+      ...this.identity(this.uuid, this.info.name),
       deviceType: this.matter.deviceTypes.DoorLock,
-      serialNumber: this.info.vin.slice(-6),
-      manufacturer: 'Toyota',
-      model: this.info.model,
-      firmwareRevision: this.info.firmware,
-      context: {},
       clusters: {
         doorLock: { lockState: this.lastState ?? null, lockType: 0, actuatorEnabled: true, operatingMode: 0, autoRelockTime: this.knownSeconds },
         ...(this.battery && {
           powerSource: { status: 1, order: 0, description: 'EV battery', batReplaceability: 1, batPresent: true, ...this.battery },
         }),
       },
-      handlers: { doorLock: { lockDoor: send('lock'), unlockDoor: send('unlock') } },
-      ...(this.parts.size > 0 && {
-        parts: [...this.parts.values()].map((part) => ({
+      handlers: {
+        doorLock: { lockDoor: this.sender('lock'), unlockDoor: this.sender('unlock') },
+        identify: {
+          identify: async () => {
+            void this.controller?.identify().catch((error: unknown) => this.log.warn(`Matter could not identify the vehicle: ${String(error)}`));
+          },
+        },
+      },
+      ...(parts.length > 0 && {
+        parts: parts.map((part) => ({
           id: part.id,
           displayName: part.name,
           deviceType: this.matter.deviceTypes[part.type],
           clusters: structuredClone(part.clusters),
-          handlers: partHandlers(part.id),
+          handlers: part.handlers,
         })),
       }),
+    };
+  }
+
+  private identity(UUID: string, displayName: string) {
+    return {
+      UUID,
+      displayName,
+      serialNumber: this.info.vin.slice(-6),
+      manufacturer: 'Toyota',
+      model: this.info.model,
+      firmwareRevision: this.info.firmware,
+      context: {},
     };
   }
 
@@ -217,6 +260,10 @@ export class MatterDoorLock implements ControllerListener {
       if (shown !== target) {
         await this.matter.updateAccessoryState(this.uuid, 'doorLock', { autoRelockTime: target });
       }
+      // Also run without a new report, so a state that has grown too old stops showing.
+      if (this.lastState !== undefined) {
+        this.lastState = this.lockState();
+      }
       if (this.lastState !== undefined && state && state['lockState'] !== this.lastState) {
         this.publish();
       }
@@ -226,13 +273,27 @@ export class MatterDoorLock implements ControllerListener {
   }
 
   stateChanged(state: VehicleState): void {
+    this.state = state;
     this.noteParts(state);
-    const lockState = matterLockState(state, this.info.combine, this.now());
+    const lockState = this.lockState();
     if (lockState === this.lastState) {
       return;
     }
     this.lastState = lockState;
     this.publish();
+  }
+
+  /** Shows the lock as unknown while the plugin cannot sign in to Toyota. */
+  setUnavailable(unavailable: boolean): void {
+    if (unavailable !== this.unavailable) {
+      this.unavailable = unavailable;
+      this.lastState = this.lockState();
+      this.publish();
+    }
+  }
+
+  private lockState(): number | null {
+    return this.unavailable ? null : matterLockState(this.state, this.info.combine, this.now());
   }
 
   /**
@@ -261,7 +322,6 @@ export class MatterDoorLock implements ControllerListener {
     if (!vehicle) {
       return;
     }
-    this.state = state;
     if (vehicle.exposeBattery) {
       const battery = matterBattery(state);
       if (battery && (!this.registered || this.battery)) {
@@ -287,8 +347,8 @@ export class MatterDoorLock implements ControllerListener {
     if (!this.registered) {
       return;
     }
-    const send = (cluster: string, attributes: Record<string, unknown>, partId?: string): void => {
-      this.matter.updateAccessoryState(this.uuid, cluster, attributes, partId).catch((error: unknown) => {
+    const send = (cluster: string, attributes: Record<string, unknown>, partId?: string, uuid = this.uuid): void => {
+      this.matter.updateAccessoryState(uuid, cluster, attributes, partId).catch((error: unknown) => {
         this.log.debug(`Matter ${partId ?? cluster} update failed: ${String(error)}`);
       });
     };
@@ -296,15 +356,20 @@ export class MatterDoorLock implements ControllerListener {
       send('powerSource', this.battery);
     }
     for (const part of this.parts.values()) {
-      // Remote Start and Climate keep showing what was asked until the car answers, like the HomeKit control.
-      if ((part.id === REMOTE_START_PART || part.id === CLIMATE_PART) && (this.controller?.commandPending || this.state.running === undefined)) {
-        continue;
-      }
-      if (part.id === CLIMATE_PART) {
-        this.climateShown = this.state.running === true;
-      }
       for (const [cluster, attributes] of Object.entries(part.clusters)) {
         send(cluster, attributes, part.id);
+      }
+    }
+    // Remote Start and Climate keep showing what was asked until the car answers, like the HomeKit control.
+    const control = this.info.vehicle && matterControl(this.state, this.info.vehicle);
+    if (control && !this.controller?.commandPending && this.state.running !== undefined) {
+      this.climateShown = this.state.running;
+      for (const [cluster, attributes] of Object.entries(control.clusters)) {
+        if (this.info.vehicle?.combineControl) {
+          send(cluster, attributes, control.id);
+        } else {
+          send(cluster, attributes, undefined, this.controlUuid);
+        }
       }
     }
   }
