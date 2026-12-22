@@ -16,12 +16,12 @@ export type FetchFn = typeof fetch;
 export class AuthError extends Error {}
 export class OtpRequiredError extends AuthError {
   constructor() {
-    super('Toyota sent a one-time passcode. Enter it in the plugin config (oneTimePasscode) and restart.');
+    super("Toyota asks for a one-time passcode. On the plugin's settings page, use Sign in / Send code to get a new one and enter it there.");
   }
 }
 export class OtpRejectedError extends AuthError {
   constructor() {
-    super('Toyota did not accept the one-time passcode. A new code was requested; enter it and restart.');
+    super("Toyota did not accept the one-time passcode. On the plugin's settings page, use Sign in / Send code to get a new one and enter it there.");
   }
 }
 export class InvalidCredentialsError extends AuthError {
@@ -35,6 +35,10 @@ export class AuthHttpError extends AuthError {
     readonly body: string,
   ) {
     super(`Toyota authentication returned HTTP ${status}.`);
+  }
+
+  get isServerFailure(): boolean {
+    return this.status >= 500;
   }
 
   /** Refresh tokens are single use; a spent or expired one answers 400/401 invalid_grant. */

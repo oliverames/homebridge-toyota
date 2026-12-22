@@ -254,12 +254,25 @@ export function networkReason(error: unknown): string {
   return 'unknown error';
 }
 
+/** Why a token request got no real answer (5xx, timeout or network failure), or undefined if Toyota did answer. */
+function unansweredReason(error: unknown): string | undefined {
+  if (error instanceof AuthHttpError) {
+    return error.isServerFailure ? `HTTP ${error.status}` : undefined;
+  }
+  if (error instanceof Error && ['TimeoutError', 'AbortError', 'TypeError'].includes(error.name)) {
+    return networkReason(error);
+  }
+  return undefined;
+}
+
 export const FORCED_REFRESH_COOLDOWN_MS = 5 * 60 * 1000;
 export const KEY_REJECTION_THRESHOLD = 3;
+export const REFRESH_RETRY_DELAY_MS = 3000;
 
 export interface ClientOptions {
   forcedRefreshCooldownMs?: number;
   keyRejectionThreshold?: number;
+  refreshRetryDelayMs?: number;
 }
 
 export class ToyotaClient {
@@ -270,6 +283,7 @@ export class ToyotaClient {
   private keyRejections = 0;
   private readonly forcedRefreshCooldownMs: number;
   private readonly keyRejectionThreshold: number;
+  private readonly refreshRetryDelayMs: number;
 
   constructor(
     private readonly config: ToyotaConfig,
@@ -282,6 +296,7 @@ export class ToyotaClient {
   ) {
     this.forcedRefreshCooldownMs = options.forcedRefreshCooldownMs ?? FORCED_REFRESH_COOLDOWN_MS;
     this.keyRejectionThreshold = options.keyRejectionThreshold ?? KEY_REJECTION_THRESHOLD;
+    this.refreshRetryDelayMs = options.refreshRetryDelayMs ?? REFRESH_RETRY_DELAY_MS;
   }
 
   async ensureSession(forceRefresh = false): Promise<Session> {
@@ -317,7 +332,7 @@ export class ToyotaClient {
     if (session) {
       try {
         const started = this.now();
-        const refreshed = await this.auth.refresh(session);
+        const refreshed = await this.refreshWithRetry(session);
         this.log.debug(`Toyota token refreshed${forceRefresh ? ' (forced by a refused request)' : ''} in ${this.now() - started} ms; ${describeSession(refreshed, this.now())}.`);
         return this.accept(refreshed);
       } catch (error) {
@@ -340,6 +355,26 @@ export class ToyotaClient {
     });
     this.log.info(`Signed in to Toyota; ${describeSession(signedIn, this.now())}.`);
     return this.accept(signedIn);
+  }
+
+  /**
+   * A refresh that Toyota never answered may still have spent the single-use token. Asking again within
+   * seconds, not at the next poll, gives the best chance that Toyota still accepts it.
+   */
+  private async refreshWithRetry(session: Session): Promise<Session> {
+    try {
+      return await this.auth.refresh(session);
+    } catch (error) {
+      const reason = unansweredReason(error);
+      if (reason === undefined) {
+        throw error;
+      }
+      this.log.info(`Toyota did not answer the token refresh (${reason}); trying again in ${this.refreshRetryDelayMs / 1000} s.`);
+      await new Promise((resolve) => setTimeout(resolve, this.refreshRetryDelayMs));
+      const refreshed = await this.auth.refresh(session);
+      this.log.info('The second token refresh worked.');
+      return refreshed;
+    }
   }
 
   private accept(session: Session): Session {

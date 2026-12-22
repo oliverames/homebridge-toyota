@@ -48,7 +48,7 @@ describe('ToyotaClient token handling', () => {
   function build(handler: Parameters<typeof mockFetch>[0], store = makeStore()) {
     const net = mockFetch(handler);
     const auth = new ToyotaAuth(net.fn, undefined, () => NOW);
-    return { client: new ToyotaClient(config, auth, store, net.fn, quiet, () => NOW), net, store };
+    return { client: new ToyotaClient(config, auth, store, net.fn, quiet, () => NOW, { refreshRetryDelayMs: 0 }), net, store };
   }
 
   it('reuses a stored, still-valid session without any request', async () => {
@@ -210,6 +210,33 @@ describe('ToyotaClient token handling', () => {
     const { client } = build(() => new Response('oops', { status: 500 }), store);
     await expect(client.send(() => routes.vehicles(), 'V', '21MM')).rejects.toBeInstanceOf(AuthHttpError);
     expect(store.load()).toEqual(stale);
+  });
+
+  it.each([
+    ['a 504', () => new Response('timeout', { status: 504 })],
+    ['a network failure', () => { throw new TypeError('fetch failed'); }],
+  ])('retries the token refresh once after %s, keeping the sign-in', async (_name, fail) => {
+    const store = makeStore();
+    store.save(stale);
+    let tokenCalls = 0;
+    const { client, net } = build((url) => {
+      if (url === ACCESS_TOKEN_URL) {
+        return ++tokenCalls === 1 ? fail() : jsonResponse(tokenBody(NOW, { refresh_token: 'refresh-B' }));
+      }
+      return jsonResponse({ payload: {} });
+    }, store);
+    await client.send(() => routes.vehicles(), 'V', '21MM');
+    expect(tokenCalls).toBe(2);
+    expect(store.load()?.refreshToken).toBe('refresh-B');
+    expect(net.calls.some((c) => c.url.includes('/authenticate'))).toBe(false);
+  });
+
+  it('does not retry a refresh that Toyota rate limits', async () => {
+    const store = makeStore();
+    store.save(stale);
+    const { client, net } = build(() => new Response('', { status: 429 }), store);
+    await expect(client.send(() => routes.vehicles(), 'V', '21MM')).rejects.toBeInstanceOf(AuthHttpError);
+    expect(net.calls).toHaveLength(1);
   });
 
   it('ignores a stored session that belongs to a different account', async () => {

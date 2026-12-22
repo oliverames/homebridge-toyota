@@ -263,9 +263,9 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
       return;
     }
     if (outcome === 'fatal') {
-      this.log.error(`${message ?? 'Toyota sign-in needs attention.'} Polling is paused until you sign in from the plugin's settings page or restart Homebridge.`);
+      this.log.error(`${message ?? 'Toyota sign-in needs attention.'} Updates are paused until you sign in from the plugin's settings page; restarting Homebridge can send another code.`);
     } else if (!this.degraded) {
-      this.log.warn(`Toyota update failed (${outcome}): ${message ?? 'unknown error'}. Retrying with backoff; further failures are logged at debug level.`);
+      this.log.warn(`Toyota update failed (${outcome}): ${(message ?? 'unknown error').replace(/\.$/, '')}. Retrying with backoff; further failures are logged at debug level.`);
     } else {
       this.log.debug(`Toyota update still failing (${outcome}): ${message ?? 'unknown error'}`);
     }

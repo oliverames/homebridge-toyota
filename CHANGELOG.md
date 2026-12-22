@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.2 - 2026-12-22
+
+- When Toyota's sign-in server fails or times out during a token refresh, the plugin tries once more after 3 seconds instead of waiting for the next update. A lost answer can cost the saved sign-in, and then Toyota asks for a new emailed code.
+- Fixed: when Toyota asked for a one-time code, the log said to put it in the config and restart, which sends another code. It now points to Sign in / Send code on the settings page.
+
 ## 0.9.1 - 2026-12-22
 
 - The README explains how to move the car to Matter and end up with one car in Home, including removing the empty HomeKit bridge.
