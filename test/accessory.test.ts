@@ -125,6 +125,16 @@ describe('VehicleAccessory with real HAP services', () => {
     expect(off.accessory.getServiceById(off.api.hap.Service.Switch, 'remote-start')).toBeUndefined();
   });
 
+  it('is a fan named Climate on an electric car, in place of a saved Remote Start switch', () => {
+    const api = new HomebridgeAPI() as unknown as API;
+    const accessory = new api.platformAccessory('Test', api.hap.uuid.generate('x'));
+    const { Service: S } = api.hap;
+    accessory.addService(S.Switch, 'Remote Start', 'remote-start');
+    new VehicleAccessory(api, log, accessory, vehicle, { exposeOpenings: true, exposeBattery: true, remoteStart: true, climate: true });
+    expect(accessory.getServiceById(S.Switch, 'remote-start')).toBeUndefined();
+    expect(accessory.getServiceById(S.Fan, 'climate')?.getCharacteristic(api.hap.Characteristic.ConfiguredName).value).toBe('Test Climate');
+  });
+
   it('a Remote Start refused because a door is open sends nothing and returns the switch to off', async () => {
     const { api, accessory, sent, setReads } = build({ remoteStart: true, prepare: true });
     const { Service: S, Characteristic: C } = api.hap;

@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import type { API, DynamicPlatformPlugin, Logging, PlatformAccessory, PlatformConfig } from 'homebridge';
-import { VehicleAccessory } from './accessory';
+import { friendlyLabel, VehicleAccessory } from './accessory';
 import { classifyError, ToyotaVehicleApi } from './api';
 import { type ChallengeStore, type PendingChallenge, ToyotaAuth } from './auth';
 import { ToyotaClient } from './client';
@@ -51,7 +51,7 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
   private readonly controllers: VehicleController[] = [];
   private readonly views: VehicleAccessory[] = [];
   private readonly matterLocks: MatterDoorLock[] = [];
-  private readonly matterCached = new Set<string>();
+  private readonly matterCached = new Map<string, { UUID: string; parts?: unknown }>();
   private readonly config?: ToyotaConfig;
   /** Tells this platform's block apart in config.json when there are several. */
   private readonly configName?: string;
@@ -90,8 +90,8 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
     });
   }
 
-  configureMatterAccessory(accessory: { UUID: string }): void {
-    this.matterCached.add(accessory.UUID);
+  configureMatterAccessory(accessory: { UUID: string; parts?: unknown }): void {
+    this.matterCached.set(accessory.UUID, accessory);
   }
 
   /** Homebridge 2 with Matter turned on for this bridge; undefined otherwise. */
@@ -114,7 +114,7 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
       if (service.testCharacteristic(C.LockTargetState)) {
         service.getCharacteristic(C.LockTargetState).onSet(refuse);
       }
-      if (service.UUID === this.api.hap.Service.Switch.UUID) {
+      if (service.UUID === this.api.hap.Service.Switch.UUID || service.UUID === this.api.hap.Service.Fan.UUID) {
         service.getCharacteristic(C.On).onSet(refuse);
       }
     }
@@ -304,18 +304,25 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
     }
     try {
       const keep = new Set(this.matterLocks.map((m) => m.uuid));
-      const stale = [...this.matterCached].filter((uuid) => !keep.has(uuid)).map((UUID) => ({ UUID }));
+      const stale = [...this.matterCached.keys()].filter((uuid) => !keep.has(uuid)).map((UUID) => ({ UUID }));
       if (stale.length > 0) {
         await matter.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, stale);
       }
-      if (this.matterLocks.length > 0) {
-        await matter.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, this.matterLocks.map((m) => m.accessory()));
-        this.matterLocks.forEach((m) => m.start());
-        this.log.info(`Matter: published ${this.matterLocks.length === 1 ? 'the doors' : `${this.matterLocks.length} vehicles' doors`} as a Matter lock.`);
-      }
     } catch (error) {
-      this.log.warn(`Matter: could not publish the lock (${describe(error)}).`);
+      this.log.warn(`Matter: could not remove an old vehicle (${describe(error)}).`);
     }
+    await Promise.all(this.matterLocks.map(async (m) => {
+      try {
+        m.restore(this.matterCached.get(m.uuid) ?? {});
+        await m.ready();
+        const accessory = m.accessory();
+        await matter.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
+        m.start();
+        this.log.info(`Matter: published ${accessory.displayName} as a lock with ${accessory.parts?.length ?? 0} more sensors and controls.`);
+      } catch (error) {
+        this.log.warn(`Matter: could not publish the vehicle (${describe(error)}).`);
+      }
+    }));
   }
 
   private addVehicle(vehicle: VehicleSummary): string {
@@ -341,6 +348,7 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
       exposeBattery: config.exposeBattery,
       chargingCable: config.chargingCable,
       remoteStart: config.remoteStartEnabled,
+      climate: looksElectric(vehicle),
       hatchLock: capabilities.lockTrunk,
       combineLocks: config.combineLocks,
       name: config.vehicleName,
@@ -354,6 +362,16 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
           model: [vehicle.modelYear, vehicle.modelName].filter(Boolean).join(' ') || 'Vehicle',
           firmware: PLUGIN_VERSION,
           combine: config.combineLocks && capabilities.lockTrunk,
+          vehicle: {
+            label: config.vehicleName ?? vehicle.displayName,
+            exposeOpenings: config.exposeOpenings,
+            exposeBattery: config.exposeBattery,
+            chargingCable: config.chargingCable,
+            remoteStart: config.remoteStartEnabled,
+            climate: looksElectric(vehicle),
+            home: config.home,
+            friendlyLabel,
+          },
         })
       : undefined;
     const controller = new VehicleController(

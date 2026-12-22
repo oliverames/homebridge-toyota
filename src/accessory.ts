@@ -20,6 +20,8 @@ export interface AccessoryOptions {
   exposeOpenings: boolean;
   exposeBattery: boolean;
   remoteStart: boolean;
+  /** An electric car's remote start only runs the climate, so it is a fan named Climate instead of a switch. */
+  climate?: boolean;
   hatchLock?: boolean;
   /** One lock for the doors and the hatch instead of two. */
   combineLocks?: boolean;
@@ -31,6 +33,7 @@ export interface AccessoryOptions {
 }
 
 const REMOTE_START_SUBTYPE = 'remote-start';
+const CLIMATE_SUBTYPE = 'climate';
 const AT_HOME_SUBTYPE = 'at-home';
 const CABLE_SUBTYPE = 'charging-cable';
 export const JAMMED_MAX_MS = 60 * 60 * 1000;
@@ -205,15 +208,19 @@ export class VehicleAccessory implements ControllerListener {
 
   private configureRemoteStart(): void {
     const { Service: S, Characteristic: C } = this;
-    const existing = this.accessory.getServiceById(S.Switch, REMOTE_START_SUBTYPE);
-    if (!this.options.remoteStart) {
-      if (existing) {
-        this.accessory.removeService(existing);
+    const { type, subtype, label } = this.options.climate
+      ? { type: S.Fan, subtype: CLIMATE_SUBTYPE, label: 'Climate' }
+      : { type: S.Switch, subtype: REMOTE_START_SUBTYPE, label: 'Remote Start' };
+    for (const old of [this.accessory.getServiceById(S.Fan, CLIMATE_SUBTYPE), this.accessory.getServiceById(S.Switch, REMOTE_START_SUBTYPE)]) {
+      if (old && (!this.options.remoteStart || old.UUID !== type.UUID)) {
+        this.accessory.removeService(old);
       }
+    }
+    if (!this.options.remoteStart) {
       return;
     }
-    this.remoteSwitch = existing ?? this.accessory.addService(S.Switch, 'Remote Start', REMOTE_START_SUBTYPE);
-    this.name(this.remoteSwitch, 'Remote Start');
+    this.remoteSwitch = this.accessory.getServiceById(type, subtype) ?? this.accessory.addService(type as typeof Service, label, subtype);
+    this.name(this.remoteSwitch, label);
     this.remoteSwitch
       .getCharacteristic(C.On)
       .onGet(() => {
