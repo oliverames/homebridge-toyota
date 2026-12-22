@@ -89,7 +89,7 @@ Run the plugin in its own [child bridge](https://github.com/homebridge/homebridg
 
 ### Matter lock (experimental, Homebridge 2)
 
-On Homebridge 2 with Matter turned on for the plugin's child bridge, the doors are also published as a Matter door lock. The Home app shows no auto-lock setting for the HomeKit lock. It has been reported to show one for some Matter locks; whether it does for this one is not confirmed yet.
+On Homebridge 2 with Matter turned on for the plugin's child bridge, the doors are also published as a Matter door lock. The Home app shows no auto-lock setting for the HomeKit lock, but it does for the Matter one: open the lock's settings and look for **Automatically Lock After**.
 
 To turn it on, add a Matter block to the child bridge and restart Homebridge:
 
@@ -99,7 +99,7 @@ To turn it on, add a Matter block to the child bridge and restart Homebridge:
 
 Then pair the Matter bridge in Home with the code Homebridge shows for it. The lock appears next to the HomeKit one, so hide or remove whichever you don't want. Both lock and unlock the car, and both show the same state.
 
-The Home app's Auto-Lock setting is the plugin's `autoLock` setting. In Matter the lock itself does the relocking, and here the lock is the plugin, so a change in Home is saved to the Homebridge settings, and the reverse is shown in Home. The plugin's checks still apply: it never locks while a door, the hatch or the hood is open, or while the car is on or moving. Turning Auto-Lock off in Home turns off the plugin's auto-lock.
+**Automatically Lock After** in Home is the plugin's `autoLock` setting. In Matter the lock itself does the relocking, and here the lock is the plugin, so a change in Home is saved to the Homebridge settings, and the reverse is shown in Home. The plugin's checks still apply: it never locks while a door, the hatch or the hood is open, or while the car is on or moving. Turning it off in Home turns off the plugin's auto-lock.
 
 ## Remote Start that gets the car ready first
 
