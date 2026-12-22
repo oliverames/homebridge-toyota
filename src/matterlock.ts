@@ -182,10 +182,16 @@ export class MatterDoorLock implements ControllerListener {
     };
   }
 
-  /** Call once the device is registered. Homebridge brings back the values it saved, so send what the car says now. */
-  start(): void {
+  /**
+   * Call once the device is registered. Homebridge brings back the values it saved, which can be old, so what the
+   * plugin knows is sent first: an old saved auto-relock time must not be taken for a change made in Home.
+   */
+  async start(): Promise<void> {
     this.registered = true;
+    this.publish();
     this.publishParts();
+    this.knownSeconds = this.controller?.autoLockSeconds() ?? this.knownSeconds;
+    await this.matter.updateAccessoryState(this.uuid, 'doorLock', { autoRelockTime: this.knownSeconds });
     this.timer ??= setInterval(() => void this.syncSetting(), SETTING_CHECK_MS);
   }
 
@@ -305,7 +311,10 @@ export class MatterDoorLock implements ControllerListener {
 
   /** Shows the state the car last reported. */
   private publish(): void {
-    this.matter.updateAccessoryState(this.uuid, 'doorLock', { lockState: this.lastState ?? null }).catch((error: unknown) => {
+    if (!this.registered || this.lastState === undefined) {
+      return;
+    }
+    this.matter.updateAccessoryState(this.uuid, 'doorLock', { lockState: this.lastState }).catch((error: unknown) => {
       this.log.debug(`Matter lock state update failed: ${String(error)}`);
     });
   }

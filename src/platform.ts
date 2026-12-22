@@ -317,7 +317,7 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
         await m.ready();
         const accessory = m.accessory();
         await matter.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
-        m.start();
+        await m.start();
         this.log.info(`Matter: published ${accessory.displayName} as a lock with ${accessory.parts?.length ?? 0} more sensors and controls.`);
       } catch (error) {
         this.log.warn(`Matter: could not publish the vehicle (${describe(error)}).`);

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ANSWER_WITHIN_MS, MATTER_LOCKED, MATTER_UNLOCKED, MatterDoorLock, type MatterApi } from '../src/matterlock';
 
-function setup(initialSeconds = 600) {
+async function setup(initialSeconds = 600, saved: Record<string, unknown> = {}) {
   const attrs: Record<string, unknown> = {};
   const matter: MatterApi = {
     uuid: { generate: (s) => `uuid-${s}` },
@@ -20,14 +20,16 @@ function setup(initialSeconds = 600) {
   const log = { info: vi.fn(), warn: vi.fn(), debug: vi.fn() };
   const lock = new MatterDoorLock(matter, log, { vin: 'JT0000000000ABCDE', name: 'Car Doors', model: 'bZ', combine: true }, () => 1_000_000);
   lock.bind(controller as never);
-  Object.assign(attrs, lock.accessory().clusters['doorLock']);
+  Object.assign(attrs, lock.accessory().clusters['doorLock'], saved);
+  await lock.start();
+  lock.stop();
   return { lock, attrs, controller, set: (s: number) => (seconds = s) };
 }
 
 const unlocked = { status: { doorsLocked: false, reportedAtMs: 999_000, openings: [] } } as never;
 
 /** Homebridge's own behavior: the state is set once the handler returns without an error. */
-async function homebridgeLocks(t: ReturnType<typeof setup>): Promise<void> {
+async function homebridgeLocks(t: Awaited<ReturnType<typeof setup>>): Promise<void> {
   await t.lock.accessory().handlers['doorLock']!['lockDoor']!();
   t.attrs['lockState'] = MATTER_LOCKED;
 }
@@ -36,7 +38,7 @@ describe('Matter door lock', () => {
   afterEach(() => vi.useRealTimers());
 
   it('fails the command and never shows Locked when the car did not lock', async () => {
-    const t = setup();
+    const t = await setup();
     t.lock.stateChanged(unlocked);
     t.controller.command.mockResolvedValue('Toyota refused it');
     await expect(homebridgeLocks(t)).rejects.toThrow('Toyota refused it');
@@ -45,7 +47,7 @@ describe('Matter door lock', () => {
 
   it('answers a slow command in time, then shows the reported state until the car confirms', async () => {
     vi.useFakeTimers();
-    const t = setup();
+    const t = await setup();
     t.lock.stateChanged(unlocked);
     t.controller.command.mockReturnValue(new Promise(() => undefined));
     const done = homebridgeLocks(t);
@@ -56,15 +58,22 @@ describe('Matter door lock', () => {
   });
 
   it('corrects a lock state that drifted from the last report', async () => {
-    const t = setup();
+    const t = await setup();
     t.lock.stateChanged(unlocked);
     t.attrs['lockState'] = MATTER_LOCKED;
     await t.lock.syncSetting();
     expect(t.attrs['lockState']).toBe(MATTER_UNLOCKED);
   });
 
+  it('does not take an old saved auto-relock time for a change made in Home after a restart', async () => {
+    const { lock, attrs, controller } = await setup(600, { autoRelockTime: 900 });
+    await lock.syncSetting();
+    expect(controller.setAutoLockSeconds).not.toHaveBeenCalled();
+    expect(attrs['autoRelockTime']).toBe(600);
+  });
+
   it('applies an auto-relock time written by a controller, rounded to whole minutes', async () => {
-    const { lock, attrs, controller } = setup();
+    const { lock, attrs, controller } = await setup();
     attrs['autoRelockTime'] = 100;
     await lock.syncSetting();
     expect(controller.setAutoLockSeconds).toHaveBeenCalledWith(100);
@@ -72,15 +81,15 @@ describe('Matter door lock', () => {
   });
 
   it('shows a change made in Homebridge or the HomeKit lock settings', async () => {
-    const { lock, attrs, controller, set } = setup();
+    const { lock, attrs, controller, set } = await setup();
     set(300);
     await lock.syncSetting();
     expect(controller.setAutoLockSeconds).not.toHaveBeenCalled();
     expect(attrs['autoRelockTime']).toBe(300);
   });
 
-  it('reports the combined lock state, and unknown for a missing or stale report', () => {
-    const { lock, attrs } = setup();
+  it('reports the combined lock state, and unknown for a missing or stale report', async () => {
+    const { lock, attrs } = await setup();
     const status = (locked: boolean, at = 999_000) => ({ status: { doorsLocked: locked, reportedAtMs: at, openings: [{ kind: 'trunk', label: 'Hatch', open: false, locked }] } }) as never;
     lock.stateChanged(status(true));
     expect(attrs['lockState']).toBe(MATTER_LOCKED);
@@ -91,7 +100,7 @@ describe('Matter door lock', () => {
   });
 
   it('sends lock and unlock to the car', async () => {
-    const { lock, controller } = setup();
+    const { lock, controller } = await setup();
     await lock.accessory().handlers['doorLock']!['lockDoor']!();
     expect(controller.command).toHaveBeenCalledWith('lock');
   });
@@ -158,7 +167,7 @@ describe('the car as one Matter device', () => {
     const { lock, controller } = car();
     lock.stateChanged(report());
     const fan = part(lock, 'climate')!.handlers!['fanControl']!;
-    lock.start();
+    await lock.start();
     await fan['fanModeChange']!({ fanMode: 0 });
     expect(controller.command).not.toHaveBeenCalled();
     await fan['percentSettingChange']!({ percentSetting: 100 });
@@ -171,7 +180,7 @@ describe('the car as one Matter device', () => {
     const { lock, update } = car();
     lock.stateChanged(report());
     const fan = part(lock, 'climate')!.handlers!['fanControl']!;
-    lock.start();
+    await lock.start();
     await fan['fanModeChange']!({ fanMode: 3 });
     update.mockClear();
     lock.commandFailed();
