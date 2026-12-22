@@ -358,7 +358,7 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
     const matterLock = this.matter
       ? new MatterDoorLock(this.matter, this.log, {
           vin: vehicle.vin,
-          name: `${config.vehicleName ?? vehicle.displayName} Doors`,
+          name: config.vehicleName ?? vehicle.displayName,
           model: [vehicle.modelYear, vehicle.modelName].filter(Boolean).join(' ') || 'Vehicle',
           firmware: PLUGIN_VERSION,
           combine: config.combineLocks && capabilities.lockTrunk,

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0 - Unreleased
+
+- The Matter device is now the whole car, not only the lock: the EV battery, each door, window, hatch and hood, the charging cable, At Home and Climate or Remote Start are parts of it. A lock paired with 0.8 keeps its pairing.
+- On an electric car, Remote Start is now a fan named Climate, in HomeKit and Matter, because that is what it runs. The old switch is removed, along with any scene or automation that used it. Cars with an engine keep the Remote Start switch.
+- Fixed: after a restart, an old auto-lock delay saved by Homebridge's Matter bridge could replace the current one.
+
 ## 0.8.1 - 2026-12-21
 
 - Fixed: the Matter lock could show Locked after a lock command that failed. A failed command now reports as failed, and the lock always returns to what the car last reported.

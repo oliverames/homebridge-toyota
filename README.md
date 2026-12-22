@@ -44,7 +44,7 @@ This plugin takes the opposite approach. Every accessory maps to a native HomeKi
 - **Unknown stays unknown.** If Toyota hasn't reported a lock state, HomeKit says so instead of guessing.
 - **Commands are confirmed, not assumed.** After a lock or start, the plugin waits for the vehicle's next report before HomeKit changes state.
 - **The car is rarely woken up.** It reads Toyota's cached report and asks the car for a fresh one only when that report is stale, which protects the 12 V battery and Toyota's rate limits.
-- **Remote Start is the one exception.** HomeKit has no remote-start service, so it's an opt-in switch, off by default.
+- **Remote Start is the one exception.** HomeKit has no remote-start service, so it's opt-in and off by default: a fan named Climate on an electric car, a switch on others.
 
 The client logic is a TypeScript port of the Toyota module in RedLink, my iOS Toyota app, so the endpoints, headers and parsing rules come from code that already runs against Toyota's API every day.
 
@@ -83,13 +83,13 @@ Open the plugin's settings page, click **Sign in / Send code**, enter the code T
 | EV charge level | Battery "EV Battery" | Includes low battery and charging. Fuel level is never exposed. |
 | Charging cable | Contact Sensor "Charging Cable" | Closed while plugged in. Updates when Toyota's charge data does. |
 | Remote hazard lights | HomeKit's Identify | Identify flashes the hazard lights for about 10 seconds. No tile. |
-| Remote Start (opt-in) | Switch "Remote Start" | Off by default. Prepares the vehicle first; see below. |
+| Remote Start (opt-in) | Fan "Climate" on an electric car, Switch "Remote Start" on others | Off by default. Prepares the vehicle first; see below. |
 
 Run the plugin in its own [child bridge](https://github.com/homebridge/homebridge/wiki/Child-Bridges) (the `_bridge` block above) so a Toyota outage or restart never touches your other accessories.
 
-### Matter lock (experimental, Homebridge 2)
+### Matter (experimental, Homebridge 2)
 
-On Homebridge 2 with Matter turned on for the plugin's child bridge, the doors are also published as a Matter door lock. The Home app shows no auto-lock setting for the HomeKit lock, but it does for the Matter one: open the lock's settings and look for **Automatically Lock After**.
+On Homebridge 2 with Matter turned on for the plugin's child bridge, the car is also published as one Matter device: a door lock that carries the EV battery, the doors, windows, hatch and hood, the charging cable, At Home and Climate or Remote Start. The Home app shows no auto-lock setting for the HomeKit lock, but it does for the Matter one: open the lock's settings and look for **Automatically Lock After**.
 
 To turn it on, add a Matter block to the child bridge and restart Homebridge:
 
@@ -97,13 +97,15 @@ To turn it on, add a Matter block to the child bridge and restart Homebridge:
 "_bridge": { "username": "...", "port": 51835, "matter": { "port": 5541 } }
 ```
 
-Then pair the Matter bridge in Home with the code Homebridge shows for it. The lock appears next to the HomeKit one, so hide or remove whichever you don't want. Both lock and unlock the car, and both show the same state.
+Then pair the Matter bridge in Home with the code Homebridge shows for it. The car appears next to the HomeKit accessory. Both control the car and show the same state.
+
+Home shows the Matter car as one tile but gives every part the device's name, so rename the sensors in its settings. The plugin waits up to a minute for the car's first report before publishing, and a sensor the car first reports later is added at the next Homebridge restart.
 
 **Automatically Lock After** in Home is the plugin's `autoLock` setting. In Matter the lock itself does the relocking, and here the lock is the plugin, so a change in Home is saved to the Homebridge settings, and the reverse is shown in Home. The plugin's checks still apply: it never locks while a door, the hatch or the hood is open, or while the car is on or moving. Turning it off in Home turns off the plugin's auto-lock.
 
 ## Remote Start that gets the car ready first
 
-Turning on the Remote Start switch doesn't just fire the engine. It makes sure the car is in a state you'd want to start it in. Each step is skipped when the vehicle already satisfies it:
+Turning on Remote Start (Climate on an electric car) doesn't just fire the engine. It makes sure the car is in a state you'd want to start it in. Each step is skipped when the vehicle already satisfies it:
 
 1. **Check.** If a door, the hood, or the hatch is physically open, nothing is sent and the switch returns to off. The log says which one.
 2. **Lock** the doors if any are unlocked.
@@ -135,7 +137,7 @@ Set `remoteStart.prepare` to `false` to start immediately instead. Toyota allows
 | `exposeOpenings` | No | `true` | Contact sensors for doors, windows, trunk, hood and moonroof. |
 | `exposeBattery` | No | `true` | Battery service when a charge level is reported. |
 | `chargingCable` | No | `true` | Contact sensor for the charging cable, for EVs that report it. Needs `exposeBattery`. |
-| `remoteStart.enabled` | No | `false` | Adds the Remote Start switch. |
+| `remoteStart.enabled` | No | `false` | Adds Remote Start: a Climate fan on an electric car, a switch on others. |
 | `remoteStart.prepare` | No | `true` | Lock, close and check the vehicle before starting. |
 | `graphqlApiKey` | 24MM only | (none) | AppSync key for 24MM remote commands. |
 | `oneTimePasscode` | No | (none) | Fallback when the settings page isn't available. Clear it after use. |

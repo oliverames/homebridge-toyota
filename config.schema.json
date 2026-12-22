@@ -150,8 +150,8 @@
         "type": "object",
         "properties": {
           "enabled": {
-            "title": "Add a Remote Start switch",
-            "description": "Off by default. HomeKit has no remote-start type, so this is the plugin's single non-native service: a switch that starts or stops the engine (or climate on an EV). Starting a vehicle remotely from an automation is easy to trigger by accident.",
+            "title": "Add Remote Start (Climate on an electric car)",
+            "description": "Off by default. HomeKit has no remote-start type, so this is the plugin's single non-native service: a switch that starts or stops the engine, or on an electric car a fan named Climate. Starting a vehicle remotely from an automation is easy to trigger by accident.",
             "type": "boolean",
             "default": false
           },
