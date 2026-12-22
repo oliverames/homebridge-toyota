@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.0 - Unreleased
+## 0.9.0 - 2026-12-21
 
 - The Matter device is now the whole car, not only the lock: the EV battery, each door, window, hatch and hood, the charging cable and At Home are parts of it, and Climate or Remote Start is its own Matter device. A lock paired with 0.8 keeps its pairing.
 - On an electric car, Remote Start is now a fan named Climate, in HomeKit and Matter, because that is what it runs. The old switch is removed, along with any scene or automation that used it; set `remoteStart.style` to `switch` to keep it. Cars with an engine keep the Remote Start switch.
