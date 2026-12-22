@@ -31,7 +31,7 @@
 
 ---
 
-Homebridge Toyota is a Homebridge platform plugin that puts a Toyota North America vehicle into Apple HomeKit using services HomeKit already understands: a lock for the doors, a contact sensor for each opening the car reports, and a battery for an EV. Ask Siri whether the car is locked, get a Home notification when the hatch is left open, or lock it from Control Center. It talks to Toyota's Connected Services API (the backend behind the Toyota app) and handles the emailed sign-in code from the Homebridge settings page.
+Homebridge Toyota is a Homebridge platform plugin that puts a Toyota North America vehicle into Apple HomeKit using services HomeKit already understands: a lock for the doors, a contact sensor for each opening the car reports, and a battery for an EV. On Homebridge 2 it can publish the car over Matter too, or only over Matter. Ask Siri whether the car is locked, get a Home notification when the hatch is left open, or lock it from Control Center. It talks to Toyota's Connected Services API (the backend behind the Toyota app) and handles the emailed sign-in code from the Homebridge settings page.
 
 Unofficial. Not affiliated with, endorsed by, or supported by Toyota.
 
@@ -39,7 +39,7 @@ Unofficial. Not affiliated with, endorsed by, or supported by Toyota.
 
 The Toyota app knows whether your doors are locked, but HomeKit doesn't, so the car sits outside every scene, automation and "is everything locked?" check you've built for the house. Existing car bridges tend to fill that gap with switches and fake lights that clutter the Home app and confuse Siri.
 
-This plugin takes the opposite approach. Every accessory maps to a native HomeKit service with honest state:
+This plugin takes the opposite approach. Everything it adds is a native HomeKit service or Matter device type with honest state:
 
 - **Unknown stays unknown.** If Toyota hasn't reported a lock state, HomeKit says so instead of guessing.
 - **Commands are confirmed, not assumed.** After a lock or start, the plugin waits for the vehicle's next report before HomeKit changes state.
@@ -55,7 +55,7 @@ Requires Homebridge `^1.8.0 || ^2.0.0`, Node `^22 || ^24`, and a Toyota North Am
 Install the latest release where Homebridge runs:
 
 ```sh
-npm install -g https://github.com/oliverames/homebridge-toyota/releases/download/v0.9.0/homebridge-toyota-0.9.0.tgz
+npm install -g https://github.com/oliverames/homebridge-toyota/releases/download/v0.9.1/homebridge-toyota-0.9.1.tgz
 ```
 
 Then add the platform in the Homebridge UI, or in `config.json`:
@@ -87,33 +87,41 @@ Open the plugin's settings page, click **Sign in / Send code**, enter the code T
 
 Run the plugin in its own [child bridge](https://github.com/homebridge/homebridge/wiki/Child-Bridges) (the `_bridge` block above) so a Toyota outage or restart never touches your other accessories.
 
-### Matter (experimental, Homebridge 2)
+## The car as one Matter device (experimental, Homebridge 2)
 
-On Homebridge 2 with Matter turned on for the plugin's child bridge, the car is also published as one Matter device: a door lock that carries the EV battery, the doors, windows, hatch and hood, the charging cable and At Home. Climate or Remote Start is a second device. The Home app shows no auto-lock setting for the HomeKit lock, but it does for the Matter one: open the lock's settings and look for **Automatically Lock After**.
+On Homebridge 2 the plugin can also publish the car over Matter: one door lock that carries the EV battery, the doors, windows, hatch and hood, the charging cable and At Home. Climate or Remote Start is a second tile. What Matter adds is an auto-lock setting in the Home app: open the lock's settings and look for **Automatically Lock After**. Home shows no such setting for the HomeKit lock.
 
-To turn it on, add a Matter block to the child bridge and restart Homebridge:
+### Set it up
 
-```json
-"_bridge": { "username": "...", "port": 51835, "matter": { "port": 5541 } }
-```
+1. Turn on Matter for the plugin's child bridge, with a port nothing else uses, and restart Homebridge:
 
-Then pair the Matter bridge in Home with the code Homebridge shows for it. The car appears next to the HomeKit accessory. Both control the car and show the same state.
+   ```json
+   "_bridge": { "username": "0E:12:34:56:78:9A", "port": 36422, "matter": { "port": 5541 } }
+   ```
 
-You can choose how it looks in the plugin's settings:
+2. In Home, add the Matter bridge with the pairing code Homebridge shows for it. The car now appears twice, once from HomeKit and once from Matter. Both control the car and show the same state.
+3. To keep only the Matter one, set `homekitAccessory` to `false` and restart Homebridge. The plugin removes the HomeKit accessory after the Matter device is published.
+4. In Home, remove the plugin's old HomeKit bridge, which is now empty. Keep the Matter bridge: the car is behind it. The two can have nearly the same name, so check which one lists the car.
+
+Removing the HomeKit accessory also removes its room, scenes and automations. You give up the fresh report when you open Home (`wakeOnHomeAppOpen`), a separate Hatch Lock, sensors named for you, and the jammed and fault indications.
+
+### Choose how it looks
 
 - `matter.climate`: Climate or Remote Start as its own tile (`separate`), in the car's tile (`combined`), or not in Matter (`off`). Combined, Home shows All Off on the car's tile instead of Locked.
 - `matter.sensors`: `false` publishes only the lock.
-- `homekitAccessory`: `false` removes the HomeKit accessory, with its room, scenes and automations, once the Matter device is published. Pair the Matter bridge first. What you give up: the fresh report when you open Home (`wakeOnHomeAppOpen`), a separate Hatch Lock, sensors named for you, and the jammed and fault indications.
 
-Home shows the Matter car as one tile but gives every part the device's name, so rename the sensors in its settings. The plugin waits up to a minute for the car's first report before publishing, and a sensor the car first reports later is added at the next Homebridge restart.
+### What to expect
 
-**Automatically Lock After** in Home is the plugin's `autoLock` setting. In Matter the lock itself does the relocking, and here the lock is the plugin, so a change in Home is saved to the Homebridge settings, and the reverse is shown in Home. The plugin's checks still apply: it never locks while a door, the hatch or the hood is open, or while the car is on or moving. Turning it off in Home turns off the plugin's auto-lock.
+- Home gives every sensor the car's name, so rename them in the car's settings. The names are kept after a restart.
+- After a Homebridge restart, Home can take a few minutes to show added or removed sensors.
+- The plugin waits up to a minute for the car's first report before it publishes. A sensor the car first reports later is added at the next Homebridge restart.
+- **Automatically Lock After** is the plugin's `autoLock` setting. A change in Home is saved to the Homebridge settings, and a change there shows in Home. The plugin does the locking, so its checks still apply: it never locks while a door, the hatch or the hood is open, or while the car is on or moving. Turning it off in Home turns off the plugin's auto-lock.
 
 ## Remote Start that gets the car ready first
 
 Turning on Remote Start (Climate on an electric car) doesn't just fire the engine. It makes sure the car is in a state you'd want to start it in. Each step is skipped when the vehicle already satisfies it:
 
-1. **Check.** If a door, the hood, or the hatch is physically open, nothing is sent and the switch returns to off. The log says which one.
+1. **Check.** If a door, the hood, or the hatch is physically open, nothing is sent and the control returns to off. The log says which one.
 2. **Lock** the doors if any are unlocked.
 3. **Close** open windows and the moonroof, and lock the hatch, when the vehicle reports those remote capabilities. These commands don't exist on 17CY vehicles.
 4. **Confirm** each step from the vehicle's next reports before moving on. A refused or ineffective step abandons the start, with the reason in the log.
@@ -134,10 +142,10 @@ Set `remoteStart.prepare` to `false` to start immediately instead. Toyota allows
 | `vehicleName` | No | Toyota nickname | What HomeKit and Siri call the car, for example `Oliver’s Car`. Every tile name starts with it; names changed in the Home app are kept. |
 | `home` | No | none | `latitude`, `longitude` and `radiusMeters` (default 150) for an At Home occupancy sensor driven by the car's reported position. |
 | `debug` | No | `false` | Show the plugin's detailed log lines (every request with status and timing, token refreshes, a summary after each update) in the normal log, marked `[debug]`. |
-| `autoLock.enabled` | No | `false` | Lock the doors when they have been reported unlocked for `autoLock.afterMinutes` (default 10) with the car parked, closed and idle. HomeKit apps that show a lock's auto-lock timeout can change it or turn it off, and the change is saved to these settings too. See the design notes for its limits. |
+| `autoLock.enabled` | No | `false` | Lock the doors when they have been reported unlocked for `autoLock.afterMinutes` (default 10) with the car parked, closed and idle. The Home app can change it or turn it off for the Matter lock, and other HomeKit apps can if they show a lock's auto-lock timeout. The change is saved to these settings too. See the design notes for its limits. |
 | `chargingRefreshMinutes` | No | `30` | While charging, ask the car for a fresh charge level this often. Minimum 15; `0` turns it off. |
 | `doorCheckOnCharge` | No | `false` | Opt-in. When charging starts, ask the car for one fresh door report, so a car left unlocked at plug-in shows up within minutes. Needs `exposeBattery`. |
-| `wakeOnHomeAppOpen` | No | `false` | Opt-in. When the Home app shows the car and its report is 15+ minutes old, ask the car for a fresh one. At most eight a day. Each request wakes the car (12 V battery, rate limits). |
+| `wakeOnHomeAppOpen` | No | `false` | Opt-in. When the Home app shows the car and its report is 15+ minutes old, ask the car for a fresh one. At most eight a day. Needs the HomeKit accessory. Each request wakes the car (12 V battery, rate limits). |
 | `staleReportHours` | No | `0` | Opt-in. Once Toyota's report from the car is this many hours old, ask the car for a fresh one, at most once per this interval. Each request wakes the car (12 V battery, rate limits). Minimum 3 when set; `0` (default) turns it off. |
 | `combineLocks` | No | `true` | One lock for the doors and the hatch: it locks and unlocks both, and reads unlocked when either is. `false` shows a separate Hatch Lock. |
 | `exposeOpenings` | No | `true` | Contact sensors for doors, windows, trunk, hood and moonroof. |
@@ -169,7 +177,7 @@ Toyota may email a one-time code the first time you sign in. The settings page h
 - **Refusals are explained.** When Toyota rejects a command, the log shows Toyota's own reason with tokens and VINs removed.
 - **Not supported:** fuel level, tire pressure, trips, climate settings, hazard switches, horn and charging control. [docs/design.md](docs/design.md) explains each decision.
 
-**Verified live** on a 21MM bZ: sign-in with an emailed code, status polling, door lock, engine start and engine stop. The window, moonroof and hatch preparation commands, the hazard flash and 24MM vehicles are implemented from Toyota's API but not confirmed on a real car. Reports from other models are welcome in [Issues](https://github.com/oliverames/homebridge-toyota/issues).
+**Verified live** on a 21MM bZ: sign-in with an emailed code, status polling, door lock and unlock, the hazard flash, engine start and engine stop, plus lock and unlock over Matter. Starting Climate over Matter, the window, moonroof and hatch preparation commands and 24MM vehicles are implemented but not confirmed on a real car. Reports from other models are welcome in [Issues](https://github.com/oliverames/homebridge-toyota/issues).
 
 ## Architecture
 
@@ -184,7 +192,10 @@ src/
   poller.ts      Backoff and the poll loop
   history.ts     Event history file
   ui.ts          Sign-in handlers behind the settings page
+  autolock.ts    When to lock by itself, and the checks before it does
   accessory.ts   HomeKit services
+  matterlock.ts  The car as a Matter lock, and Climate as its own device
+  matterparts.ts Sensors, battery and Climate as Matter parts
   platform.ts    Homebridge platform, discovery, accessory lifecycle
 homebridge-ui/
   server.js           Custom settings UI server

@@ -79,7 +79,7 @@
       },
       "wakeOnHomeAppOpen": {
         "title": "Fresh report when you open the car in the Home app",
-        "description": "Off by default. When on, and the Home app shows the car with its last report 15 minutes old or more, the plugin asks the car for a fresh one. Each request wakes the car, which draws on the 12 V battery and counts against Toyota's rate limits; at most eight a day from this.",
+        "description": "Off by default. When on, and the Home app shows the car with its last report 15 minutes old or more, the plugin asks the car for a fresh one. Each request wakes the car, which draws on the 12 V battery and counts against Toyota's rate limits; at most eight a day from this. Needs the HomeKit accessory: Matter does not tell the plugin when Home opens.",
         "type": "boolean",
         "default": false
       },

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.1 - 2026-12-22
+
+- The README explains how to move the car to Matter and end up with one car in Home, including removing the empty HomeKit bridge.
+- Fixed: with `homekitAccessory` off, the startup line in the log still said the car is asked for a fresh report when Home opens. That needs the HomeKit accessory.
+
 ## 0.9.0 - 2026-12-21
 
 - The Matter device is now the whole car, not only the lock: the EV battery, each door, window, hatch and hood, the charging cable and At Home are parts of it, and Climate or Remote Start is its own Matter device. A lock paired with 0.8 keeps its pairing.

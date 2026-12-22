@@ -467,7 +467,9 @@ export function describeSettings(config: ToyotaConfig): string {
   const parts = [
     `polling every ${config.pollIntervalMinutes} min`,
     config.staleReportHours > 0 ? `fresh report after ${config.staleReportHours} h` : 'no stale-report requests',
-    config.wakeOnHomeAppOpen ? 'fresh report on Home app open' : 'no Home app requests',
+    config.wakeOnHomeAppOpen
+      ? `fresh report on Home app open${config.homekitAccessory ? '' : ' (only with the HomeKit accessory)'}`
+      : 'no Home app requests',
     config.chargingRefreshMinutes > 0 ? `charge level every ${config.chargingRefreshMinutes} min while charging` : 'no charging refresh',
     config.doorCheckOnCharge ? 'door check when charging starts' : 'no door check on charging',
     config.autoLockMinutes === undefined ? 'auto-lock off' : `auto-lock after ${config.autoLockMinutes} min`,
