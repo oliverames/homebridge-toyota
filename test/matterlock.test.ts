@@ -117,7 +117,7 @@ describe('the car as one Matter device', () => {
     }) as never;
 
   function car(options: Partial<typeof vehicle> = {}) {
-    const update = vi.fn(async (_u: string, _c: string, _a: Record<string, unknown>, _p?: string) => undefined);
+    const update = vi.fn<MatterApi['updateAccessoryState']>(async () => undefined);
     const types = { DoorLock: 'DoorLock', ContactSensor: 'ContactSensor', MotionSensor: 'MotionSensor', OnOffOutlet: 'OnOffOutlet', Fan: 'Fan' };
     const matter: MatterApi = {
       uuid: { generate: (s) => s },
