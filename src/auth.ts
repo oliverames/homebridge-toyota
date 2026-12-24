@@ -1,6 +1,6 @@
 import { isObject, str } from './json';
 import { validatedPayload } from './jwt';
-import { newDeviceId, type Session } from './session';
+import { type BackupLogins, newDeviceId, type Session } from './session';
 
 export const AUTH_TIMEOUT_MS = 30_000;
 import {
@@ -71,6 +71,7 @@ export interface Credentials {
 
 export const CHALLENGE_TTL_MS = 10 * 60 * 1000;
 const MAX_STEPS = 15;
+export const BACKUP_LOGIN_COUNT = 5;
 
 type Callback = Record<string, unknown>;
 
@@ -113,10 +114,30 @@ export class ToyotaAuth {
     private readonly now: () => number = Date.now,
   ) {}
 
-  async signIn(credentials: Credentials): Promise<Session> {
+  /** Pass `onBackups` to also request backup logins; it runs only when Toyota granted at least one. */
+  async signIn(credentials: Credentials, onBackups?: (backups: BackupLogins) => void): Promise<Session> {
     const tokenId = await this.authenticate(credentials);
-    const code = await this.authorizationCode(tokenId);
-    return this.requestTokens(code, credentials.username);
+    const session = await this.requestTokens(await this.authorizationCode(tokenId), credentials.username);
+    if (onBackups) {
+      const refreshTokens = await this.requestBackups(tokenId, credentials.username);
+      if (refreshTokens.length > 0) {
+        onBackups({ username: session.username, deviceId: session.deviceId, refreshTokens });
+      }
+    }
+    return session;
+  }
+
+  /** Best effort: the sign-in itself already worked, so a refusal only means fewer backups. */
+  private async requestBackups(tokenId: string, username: string): Promise<string[]> {
+    const tokens: string[] = [];
+    try {
+      while (tokens.length < BACKUP_LOGIN_COUNT) {
+        tokens.push((await this.requestTokens(await this.authorizationCode(tokenId), username)).refreshToken);
+      }
+    } catch {
+      // keep the ones Toyota did grant
+    }
+    return tokens;
   }
 
   async refresh(session: Session): Promise<Session> {

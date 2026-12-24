@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.3 - 2026-12-24
+
+- Signing in now also saves up to five backup logins. Toyota's saved sign-in works once per renewal, so one lost answer (a Toyota timeout, a network drop, a crash) used to end it and ask for a new emailed code. Now a backup takes over by itself. To get backups, sign in once from the settings page after updating.
+- The log says when a backup takes over and how many are left, and warns when one or none remains. Backups are renewed before they expire.
+- A renewed sign-in is forced to disk, so a crash or power cut right after a renewal no longer brings back the used-up one.
+
 ## 0.9.2 - 2026-12-22
 
 - When Toyota's sign-in server fails or times out during a token refresh, the plugin tries once more after 3 seconds instead of waiting for the next update. A lost answer can cost the saved sign-in, and then Toyota asks for a new emailed code.

@@ -167,7 +167,7 @@ Toyota rotates the OneApp client key every few months. When it does, sign-in sti
 
 ### Signing in
 
-Toyota may email a one-time code the first time you sign in. The settings page handles it without restarts: save your email, password and key, click **Sign in / Send code**, enter the code, and click **Verify**. Keep the page open between the two steps, because the pending challenge lives in its memory. The session is saved to `<Homebridge storage>/homebridge-toyota/session.json` with owner-only permissions and refreshes silently after that. The page never displays your password, key, tokens or code.
+Toyota may email a one-time code the first time you sign in. The settings page handles it without restarts: save your email, password and key, click **Sign in / Send code**, enter the code, and click **Verify**. Keep the page open between the two steps, because the pending challenge lives in its memory. The session is saved to `<Homebridge storage>/homebridge-toyota/session.json` with owner-only permissions and refreshes silently after that. Each sign-in also saves up to five backup logins in `backup-logins.json`, next to it. If Toyota rejects the saved sign-in, for example after a crash or timeout during a renewal, a backup takes over without a new code. The log warns when one or none is left; signing in again gets a new set. The page never displays your password, key, tokens or code.
 
 ## Behavior and limits
 

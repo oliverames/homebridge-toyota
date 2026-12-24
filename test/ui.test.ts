@@ -6,7 +6,7 @@ import { ToyotaAuth } from '../src/auth';
 import { ToyotaClient } from '../src/client';
 import { parseConfig } from '../src/config';
 import { Poller } from '../src/poller';
-import { FileStore, isSession, type Session } from '../src/session';
+import { BACKUP_FILE, FileStore, isBackupLogins, isSession, type Session } from '../src/session';
 import { ACCESS_TOKEN_URL, API_GATEWAY, AUTHENTICATE_URL, AUTHORIZE_URL } from '../src/settings';
 import { START_COOLDOWN_MS, SignInService } from '../src/ui';
 import { vehicleList } from './fixtures';
@@ -96,6 +96,9 @@ describe('SignInService', () => {
     const stored = new FileStore<Session>(ws.sessionPath, isSession).load();
     expect(stored).toMatchObject({ username: EMAIL, accessToken: 'access-A', refreshToken: 'refresh-A' });
     expect(statSync(ws.sessionPath).mode & 0o777).toBe(0o600);
+    const backupPath = join(ws.storagePath, 'homebridge-toyota', BACKUP_FILE);
+    expect(new FileStore(backupPath, isBackupLogins).load()).toMatchObject({ username: EMAIL, deviceId: stored?.deviceId });
+    expect(statSync(backupPath).mode & 0o777).toBe(0o600);
     expect(service(ws, net).status()).toMatchObject({ signedIn: true, vehicleCount: 2 });
   });
 

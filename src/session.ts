@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { dirname } from 'node:path';
 
@@ -11,6 +11,31 @@ export interface Session {
   guid: string;
   deviceId: string;
   username: string;
+}
+
+/**
+ * Refresh tokens from separate grants of the same sign-in. Toyota's refresh tokens are single use, so one lost
+ * answer ends a grant; each of these can take over without a new emailed code.
+ */
+export interface BackupLogins {
+  username: string;
+  deviceId: string;
+  refreshTokens: string[];
+}
+
+export const BACKUP_FILE = 'backup-logins.json';
+
+export function isBackupLogins(value: unknown): value is BackupLogins {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v['username'] === 'string' &&
+    typeof v['deviceId'] === 'string' &&
+    Array.isArray(v['refreshTokens']) &&
+    v['refreshTokens'].every((t) => typeof t === 'string')
+  );
 }
 
 export const REFRESH_LEEWAY_MS = 5 * 60 * 1000;
@@ -71,9 +96,20 @@ export class FileStore<T> {
     mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
     // Per-process name: the plugin and the settings UI server both write the session file.
     const tmp = `${this.path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-    writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify(value), { mode: 0o600, flush: true });
     chmodSync(tmp, 0o600);
     renameSync(tmp, this.path);
+    // A crash right after a token rotation must not bring back the old file, whose token is spent.
+    try {
+      const dir = openSync(dirname(this.path), 'r');
+      try {
+        fsyncSync(dir);
+      } finally {
+        closeSync(dir);
+      }
+    } catch {
+      // not every file system can sync a directory; the file itself is synced
+    }
   }
 
   clear(): void {

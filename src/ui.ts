@@ -16,7 +16,7 @@ import {
 import { ApiHttpError, ClientKeyRejectedError, OperationRejectedError, ToyotaClient } from './client';
 import { expiryMs } from './jwt';
 import { parseConfig, type ToyotaConfig } from './config';
-import { FileStore, isSession, type Session } from './session';
+import { BACKUP_FILE, type BackupLogins, FileStore, isBackupLogins, isSession, type Session } from './session';
 import { PLATFORM_NAME } from './settings';
 
 export interface VehicleStatus {
@@ -85,6 +85,7 @@ export const START_COOLDOWN_MS = 60_000;
 export class SignInService {
   private readonly challenges = new MemoryChallenges();
   private readonly sessions: FileStore<Session>;
+  private readonly backups: FileStore<BackupLogins>;
   private readonly oldChallengeFile: FileStore<PendingChallenge>;
   private readonly statusFile: FileStore<VehicleStatus>;
   private readonly now: () => number;
@@ -94,6 +95,7 @@ export class SignInService {
   constructor(private readonly options: SignInServiceOptions) {
     const dir = join(options.storagePath, 'homebridge-toyota');
     this.sessions = new FileStore<Session>(join(dir, 'session.json'), isSession);
+    this.backups = new FileStore(join(dir, BACKUP_FILE), isBackupLogins);
     this.oldChallengeFile = new FileStore<PendingChallenge>(join(dir, 'pending-otp.json'), (v): v is PendingChallenge => typeof v === 'object' && v !== null);
     this.statusFile = new FileStore<VehicleStatus>(join(dir, 'status.json'), isVehicleStatus);
     this.now = options.now ?? Date.now;
@@ -201,8 +203,11 @@ export class SignInService {
   private async signIn(config: ToyotaConfig, otp: string | undefined): Promise<UiResult> {
     const auth = new ToyotaAuth(this.options.fetchFn, this.challenges, this.now);
     let session: Session;
+    let backups: BackupLogins | undefined;
     try {
-      session = await auth.signIn({ username: config.username, password: config.password, otp });
+      session = await auth.signIn({ username: config.username, password: config.password, otp }, (b) => {
+        backups = b;
+      });
     } catch (error) {
       if (error instanceof OtpRejectedError) {
         return this.pendingChallenge()
@@ -224,6 +229,16 @@ export class SignInService {
     this.sessions.save(session);
     this.oldChallengeFile.clear();
     let message = 'Signed in. The plugin picks up the new session on its next update; no restart needed.';
+    if (backups) {
+      try {
+        this.backups.save(backups);
+        message += ` ${backups.refreshTokens.length} backup logins saved, so a lost token should not need a new code.`;
+      } catch {
+        message += ' The backup logins could not be saved.';
+      }
+    } else {
+      message += ' Toyota gave no backup logins, so a lost token would need a new code.';
+    }
     try {
       const client = new ToyotaClient(config, auth, this.sessions, this.options.fetchFn, SILENT, this.now, { keyRejectionThreshold: 1 });
       const vehicles = (await new ToyotaVehicleApi(client).listVehicles()).filter((v) => !config.vin || v.vin.toUpperCase() === config.vin);

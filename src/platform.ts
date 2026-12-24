@@ -12,7 +12,7 @@ import { fanOut, MatterDoorLock, type MatterApi } from './matterlock';
 import { EventHistory, recordingLogger } from './history';
 import { type Generation, hasRemoteCapability, prepareCapabilities, type VehicleSummary } from './parse';
 import { FAST_POLL_WINDOW_MS, Poller, type PollOutcome } from './poller';
-import { FileStore, isSession, type Session } from './session';
+import { BACKUP_FILE, FileStore, isBackupLogins, isSession, type Session } from './session';
 import { PLATFORM_NAME, PLUGIN_NAME, PLUGIN_VERSION } from './settings';
 import { isVehicleStatus, type VehicleStatus } from './ui';
 
@@ -138,7 +138,9 @@ export class ToyotaPlatform implements DynamicPlatformPlugin {
         clear: () => challengeFile.clear(),
       };
       const auth = new ToyotaAuth(fetch, challenges);
-      this.client = new ToyotaClient(config, auth, sessions, fetch, this.log);
+      this.client = new ToyotaClient(config, auth, sessions, fetch, this.log, Date.now, {
+        backups: new FileStore(join(dir, BACKUP_FILE), isBackupLogins),
+      });
       this.statusFile = new FileStore<VehicleStatus>(join(dir, 'status.json'), isVehicleStatus);
       this.vehicleApi = new ToyotaVehicleApi(this.client);
       this.poller = new Poller(() => this.tick(), config.pollIntervalMinutes * 60_000, Math.random, Date.now, (m) => this.log.debug(m));

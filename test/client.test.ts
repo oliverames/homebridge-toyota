@@ -2,12 +2,12 @@ import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { AuthHttpError, ToyotaAuth } from '../src/auth';
-import { ApiHttpError, buildHeaders, ClientKeyRejectedError, OperationRejectedError, routes, routeUrl, ToyotaClient } from '../src/client';
+import { AuthHttpError, BACKUP_LOGIN_COUNT, OtpRequiredError, ToyotaAuth } from '../src/auth';
+import { ApiHttpError, buildHeaders, ClientKeyRejectedError, BACKUP_RENEW_MS, OperationRejectedError, routes, routeUrl, ToyotaClient } from '../src/client';
 import { parseConfig } from '../src/config';
-import { FileStore, isSession, requiresRefresh, type Session } from '../src/session';
+import { type BackupLogins, FileStore, isBackupLogins, isSession, requiresRefresh, type Session } from '../src/session';
 import { ACCESS_TOKEN_URL } from '../src/settings';
-import { jsonResponse, mockFetch, tokenBody } from './helpers';
+import { jsonResponse, makeJwt, mockFetch, tokenBody } from './helpers';
 
 const NOW = 1_800_000_000_000;
 const TEST_KEY = 'test-client-key-not-real';
@@ -251,6 +251,106 @@ describe('ToyotaClient token handling', () => {
     }, store);
     await client.send(() => routes.vehicles(), 'V', '21MM');
     expect(signedIn).toBe(true);
+  });
+});
+
+describe('backup logins', () => {
+  const saved = (refreshTokens: string[], username = fresh.username): BackupLogins => ({ username, deviceId: 'd', refreshTokens });
+
+  /** Toyota's side: single-use refresh tokens. `valid` holds the ones it still accepts. */
+  function build(options: { valid?: string[]; session?: Session; backups?: BackupLogins; down?: (token: string) => boolean; otp?: boolean }) {
+    const store = makeStore();
+    const dir = mkdtempSync(join(tmpdir(), 'toyota-backup-'));
+    dirs.push(dir);
+    const backups = new FileStore<BackupLogins>(join(dir, 'backup-logins.json'), isBackupLogins);
+    if (options.session) store.save(options.session);
+    if (options.backups) backups.save(options.backups);
+    const valid = new Set(options.valid ?? []);
+    let issued = 0;
+    const net = mockFetch((url, init) => {
+      if (url === ACCESS_TOKEN_URL) {
+        const token = new URLSearchParams(String(init?.body)).get('refresh_token');
+        if (token !== null) {
+          if (options.down?.(token)) return new Response('', { status: 504 });
+          if (!valid.delete(token)) return new Response('{"error":"invalid_grant"}', { status: 400 });
+        }
+        const next = `issued-${++issued}`;
+        valid.add(next);
+        return jsonResponse(tokenBody(NOW, { refresh_token: next }));
+      }
+      if (url.includes('/authenticate')) {
+        return jsonResponse(
+          options.otp
+            ? { authId: 'a', callbacks: [{ type: 'PasswordCallback', output: [{ value: 'One Time Password' }], input: [{ value: '' }] }] }
+            : { tokenId: 'T' },
+        );
+      }
+      if (url.includes('/authorize')) return new Response(null, { status: 302, headers: { location: 'com.toyota.oneapp:/oauth2Callback?code=C' } });
+      return jsonResponse({ payload: {} });
+    });
+    const auth = new ToyotaAuth(net.fn, undefined, () => NOW);
+    const client = new ToyotaClient(config, auth, store, net.fn, quiet, () => NOW, { refreshRetryDelayMs: 0, backups });
+    const signedInAgain = () => net.calls.some((c) => c.url.includes('/authenticate'));
+    return { client, store, backups, signedInAgain };
+  }
+
+  it('one takes over when the saved sign-in is rejected, without a new sign-in', async () => {
+    const t = build({ session: stale, backups: saved(['b1', 'b2']), valid: ['b1', 'b2'] });
+    await t.client.ensureSession();
+    expect(t.signedInAgain()).toBe(false);
+    expect(t.store.load()?.refreshToken).toBe('issued-1');
+    expect(t.backups.load()?.refreshTokens).toEqual(['b2']);
+  });
+
+  it('one takes over when the session file is missing', async () => {
+    const t = build({ backups: saved(['b1']), valid: ['b1'] });
+    await t.client.ensureSession();
+    expect(t.signedInAgain()).toBe(false);
+    expect(t.store.load()).toMatchObject({ refreshToken: 'issued-1', username: fresh.username, deviceId: 'd' });
+  });
+
+  it('a spent one is skipped for the next', async () => {
+    const t = build({ session: stale, backups: saved(['spent', 'b2']), valid: ['b2'] });
+    await t.client.ensureSession();
+    expect(t.signedInAgain()).toBe(false);
+    expect(t.backups.load()?.refreshTokens).toEqual([]);
+  });
+
+  it('an outage keeps them all for the next update', async () => {
+    const t = build({ session: stale, backups: saved(['b1', 'b2']), down: (token) => token === 'b1' });
+    await expect(t.client.ensureSession()).rejects.toBeInstanceOf(AuthHttpError);
+    expect(t.signedInAgain()).toBe(false);
+    expect(t.backups.load()?.refreshTokens).toEqual(['b1', 'b2']);
+    expect(t.store.load()).toEqual(stale);
+  });
+
+  it('asks for a code only once every one is rejected', async () => {
+    const t = build({ session: stale, backups: saved(['x', 'y']), otp: true });
+    await expect(t.client.ensureSession()).rejects.toBeInstanceOf(OtpRequiredError);
+    expect(t.signedInAgain()).toBe(true);
+  });
+
+  it('never uses those of another account', async () => {
+    const t = build({ backups: saved(['b1'], 'someone@else.com'), valid: ['b1'] });
+    await t.client.ensureSession();
+    expect(t.signedInAgain()).toBe(true);
+  });
+
+  it('a full sign-in saves a set that is separate from the session', async () => {
+    const t = build({});
+    await t.client.ensureSession();
+    const tokens = t.backups.load()!.refreshTokens;
+    expect(tokens).toHaveLength(BACKUP_LOGIN_COUNT);
+    expect(new Set([...tokens, t.store.load()!.refreshToken]).size).toBe(BACKUP_LOGIN_COUNT + 1);
+  });
+
+  it('one close to expiry is renewed after a normal refresh, and the others are left alone', async () => {
+    const expiring = makeJwt({ exp: (NOW + BACKUP_RENEW_MS) / 1000 - 60 });
+    const good = makeJwt({ exp: (NOW + BACKUP_RENEW_MS) / 1000 + 60 });
+    const t = build({ session: stale, backups: saved([good, expiring]), valid: ['rt', good, expiring] });
+    await t.client.ensureSession();
+    expect(t.store.load()?.refreshToken).toBe('issued-1');
+    expect(t.backups.load()?.refreshTokens).toEqual([good, 'issued-2']);
   });
 });
 

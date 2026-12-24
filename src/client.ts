@@ -4,7 +4,7 @@ import { type Envelope, findRejection, parseEnvelope, parseJson } from './envelo
 import { isObject, str } from './json';
 import type { Generation } from './parse';
 import { redact } from './redact';
-import { FileStore, requiresRefresh, type Session } from './session';
+import { type BackupLogins, FileStore, requiresRefresh, type Session } from './session';
 import { expiryMs } from './jwt';
 import { API_GATEWAY, GRAPHQL_ENDPOINT, SERVICES_GATEWAY } from './settings';
 
@@ -268,11 +268,14 @@ function unansweredReason(error: unknown): string | undefined {
 export const FORCED_REFRESH_COOLDOWN_MS = 5 * 60 * 1000;
 export const KEY_REJECTION_THRESHOLD = 3;
 export const REFRESH_RETRY_DELAY_MS = 3000;
+/** An idle backup login is renewed once it has less than this left of its 90 days. */
+export const BACKUP_RENEW_MS = 45 * 24 * 60 * 60 * 1000;
 
 export interface ClientOptions {
   forcedRefreshCooldownMs?: number;
   keyRejectionThreshold?: number;
   refreshRetryDelayMs?: number;
+  backups?: FileStore<BackupLogins>;
 }
 
 export class ToyotaClient {
@@ -284,6 +287,7 @@ export class ToyotaClient {
   private readonly forcedRefreshCooldownMs: number;
   private readonly keyRejectionThreshold: number;
   private readonly refreshRetryDelayMs: number;
+  private readonly backups?: FileStore<BackupLogins>;
 
   constructor(
     private readonly config: ToyotaConfig,
@@ -297,6 +301,7 @@ export class ToyotaClient {
     this.forcedRefreshCooldownMs = options.forcedRefreshCooldownMs ?? FORCED_REFRESH_COOLDOWN_MS;
     this.keyRejectionThreshold = options.keyRejectionThreshold ?? KEY_REJECTION_THRESHOLD;
     this.refreshRetryDelayMs = options.refreshRetryDelayMs ?? REFRESH_RETRY_DELAY_MS;
+    this.backups = options.backups;
   }
 
   async ensureSession(forceRefresh = false): Promise<Session> {
@@ -334,7 +339,9 @@ export class ToyotaClient {
         const started = this.now();
         const refreshed = await this.refreshWithRetry(session);
         this.log.debug(`Toyota token refreshed${forceRefresh ? ' (forced by a refused request)' : ''} in ${this.now() - started} ms; ${describeSession(refreshed, this.now())}.`);
-        return this.accept(refreshed);
+        this.accept(refreshed);
+        await this.renewExpiringBackup();
+        return refreshed;
       } catch (error) {
         if (!(error instanceof AuthHttpError) || !error.isRefreshTokenRejection) {
           this.log.debug(`Toyota token refresh failed: ${redact(error instanceof Error ? error.message : String(error))}`);
@@ -342,17 +349,26 @@ export class ToyotaClient {
         if (!(error instanceof AuthHttpError) || !error.isRefreshTokenRejection) {
           throw error;
         }
+        const restored = await this.useBackup(session);
+        if (restored) {
+          return restored;
+        }
         this.log.warn('Saved Toyota sign-in was rejected; signing in again.');
         this.store.clear();
         this.session = undefined;
       }
+    } else {
+      // session.json is missing or unreadable
+      const restored = await this.useBackup();
+      if (restored) {
+        return restored;
+      }
     }
     this.log.info('Signing in to Toyota with the saved email and password.');
-    const signedIn = await this.auth.signIn({
-      username: this.config.username,
-      password: this.config.password,
-      otp: this.config.oneTimePasscode,
-    });
+    const signedIn = await this.auth.signIn(
+      { username: this.config.username, password: this.config.password, otp: this.config.oneTimePasscode },
+      this.backups && ((backups) => this.saveBackups(backups)),
+    );
     this.log.info(`Signed in to Toyota; ${describeSession(signedIn, this.now())}.`);
     return this.accept(signedIn);
   }
@@ -375,6 +391,73 @@ export class ToyotaClient {
       this.log.info('The second token refresh worked.');
       return refreshed;
     }
+  }
+
+  private loadBackups(): BackupLogins | undefined {
+    const saved = this.backups?.load();
+    return saved?.username.toLowerCase() === this.config.username.toLowerCase() ? saved : undefined;
+  }
+
+  private saveBackups(backups: BackupLogins): void {
+    try {
+      this.backups?.save(backups);
+    } catch (error) {
+      this.log.warn(`Could not save the backup Toyota logins to disk: ${redact(String(error))}`);
+    }
+  }
+
+  /**
+   * Takes over with the first backup login Toyota still accepts, or returns undefined when none is left.
+   * An outage throws and keeps the backup for the next update.
+   */
+  private async useBackup(rejected?: Session): Promise<Session | undefined> {
+    let saved = this.loadBackups();
+    while (saved && saved.refreshTokens.length > 0) {
+      const [refreshToken, ...rest] = saved.refreshTokens as [string, ...string[]];
+      const remaining: BackupLogins = { ...saved, refreshTokens: rest };
+      try {
+        const base = rejected ?? { accessToken: '', idToken: '', expiresAt: 0, guid: '', username: saved.username };
+        const session = await this.refreshWithRetry({ ...base, refreshToken, deviceId: saved.deviceId });
+        // The session goes to disk first: a crash in between leaves a spent backup, which is skipped later.
+        this.accept(session);
+        this.saveBackups(remaining);
+        this.log.info(`The saved Toyota sign-in was no longer valid, so a backup login took over; ${rest.length} left.`);
+        if (rest.length <= 1) {
+          this.log.warn("Few backup Toyota logins are left. Sign in again from the plugin's settings page when convenient to get new ones.");
+        }
+        return session;
+      } catch (error) {
+        if (!(error instanceof AuthHttpError) || !error.isRefreshTokenRejection) {
+          throw error;
+        }
+        this.saveBackups(remaining);
+        saved = remaining;
+      }
+    }
+    return undefined;
+  }
+
+  /** Backups expire like any sign-in, so renew them one at a time long before that. Never fails the caller. */
+  private async renewExpiringBackup(): Promise<void> {
+    const saved = this.loadBackups();
+    const index = saved?.refreshTokens.findIndex((t) => (expiryMs(t) ?? Infinity) - this.now() < BACKUP_RENEW_MS) ?? -1;
+    if (!saved || index < 0 || !this.session) {
+      return;
+    }
+    const refreshTokens = [...saved.refreshTokens];
+    try {
+      const renewed = await this.auth.refresh({ ...this.session, refreshToken: refreshTokens[index]!, deviceId: saved.deviceId });
+      refreshTokens[index] = renewed.refreshToken;
+      this.log.debug('Renewed a backup Toyota login.');
+    } catch (error) {
+      if (!(error instanceof AuthHttpError) || !error.isRefreshTokenRejection) {
+        this.log.debug(`Could not renew a backup Toyota login yet: ${redact(error instanceof Error ? error.message : String(error))}`);
+        return;
+      }
+      refreshTokens.splice(index, 1);
+      this.log.info(`A backup Toyota login was no longer valid; ${refreshTokens.length} left.`);
+    }
+    this.saveBackups({ ...saved, refreshTokens });
   }
 
   private accept(session: Session): Session {
